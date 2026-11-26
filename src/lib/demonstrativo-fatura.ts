@@ -431,7 +431,7 @@ export async function loadDemonstrativoFaturaData(
       custoEnergiaComDesconto: {
         valor: custoEnergiaComDesconto,
         obs: clientePagaRgeDireto
-          ? "Boleto RGE + boleto da Associação"
+          ? "Fatura RGE + Associação"
           : `Aplicado em ${MES_LABEL_CURTO[billing.mes - 1]}/${String(billing.ano).slice(-2)}`,
       },
       economiaMensal: {
