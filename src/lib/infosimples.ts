@@ -116,6 +116,22 @@ export interface InfosimplesRequest {
    * quando o portal pede para escolher o perfil — ver `consultarFatura`.
    */
   documentoTitular?: string | null;
+  /**
+   * `erroSync` da última tentativa desta credencial. Se o portal já pediu o
+   * perfil antes, o documento vai logo na PRIMEIRA entrada — ver
+   * `consultarFatura`.
+   */
+  ultimoErro?: string | null;
+}
+
+/**
+ * O portal recusa com 609 ("tentativas excedidas") a segunda entrada feita
+ * logo depois da primeira (UNINGÁ, 26/11/2026: duas vezes seguidas). Então,
+ * quando a credencial já levou o pedido de perfil, não adianta entrar sem
+ * documento de novo: entra direto com ele, num login só.
+ */
+function portalJaPediuPerfil(ultimoErro: string | null | undefined): boolean {
+  return /selecionar o perfil|consulta (repetida|feita direto) com o (CPF|CNPJ)/i.test(ultimoErro ?? "");
 }
 
 /**
@@ -168,6 +184,20 @@ export function descreverErroInfosimples(error: InfosimplesApiError): string {
 export async function consultarFatura(
   params: InfosimplesRequest
 ): Promise<InfosimplesBillData[]> {
+  const docCadastro = String(params.documentoTitular ?? "").replace(/\D/g, "");
+  if (portalJaPediuPerfil(params.ultimoErro) && (docCadastro.length === 11 || docCadastro.length === 14)) {
+    try {
+      return await requisitarFatura(params, docCadastro);
+    } catch (error) {
+      if (error instanceof InfosimplesApiError) {
+        error.errors = [
+          ...(error.errors ?? []),
+          `(consulta feita direto com o ${docCadastro.length === 11 ? "CPF" : "CNPJ"} do titular ${docCadastro.slice(0, 3)}…)`,
+        ];
+      }
+      throw error;
+    }
+  }
   try {
     return await requisitarFatura(params, null);
   } catch (error) {

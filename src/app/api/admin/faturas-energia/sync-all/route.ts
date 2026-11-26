@@ -121,6 +121,7 @@ async function syncOne(alvo: SyncAlvo): Promise<SyncResultItem> {
       senha,
       instalacao: credential.instalacao,
       documentoTitular: credential.consumerUnit?.cpfCnpj ?? credential.plant?.cpfCnpj,
+      ultimoErro: credential.erroSync,
     });
 
     let syncedCount = 0;

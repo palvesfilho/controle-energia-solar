@@ -76,6 +76,7 @@ export async function POST(
       senha,
       instalacao: credential.instalacao,
       documentoTitular: credential.plant?.cpfCnpj,
+      ultimoErro: credential.erroSync,
     });
 
     if (!faturas || faturas.length === 0) {

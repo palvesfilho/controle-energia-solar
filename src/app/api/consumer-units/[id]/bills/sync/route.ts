@@ -79,6 +79,7 @@ export async function POST(
       senha,
       instalacao: credential.instalacao,
       documentoTitular: credential.consumerUnit?.cpfCnpj,
+      ultimoErro: credential.erroSync,
     });
 
     if (!faturas || faturas.length === 0) {
