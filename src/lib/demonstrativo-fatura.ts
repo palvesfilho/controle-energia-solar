@@ -9,7 +9,7 @@
  *   - Boletos[] tem 1 item em FAT_UNICA e 2 em PERCENTUAL_SOBRE_COMPENSADO.
  */
 import { prisma } from "@/lib/prisma";
-import { getPayment, getIdentificationField } from "@/lib/asaas";
+import { getPayment, getIdentificationField, getPixQrCode } from "@/lib/asaas";
 import { computarAcumulados } from "@/lib/acumulados";
 import { resolverCustoSemDesconto } from "@/lib/billing-calculator";
 
@@ -22,6 +22,10 @@ export interface DemonstrativoFaturaBoleto {
   codigoBarras: string | null; // linha digitável formatada
   codigoBarrasPng: string | null; // data URL
   codigoBarrasPlaceholder?: string;
+  /** QR Code Pix do Asaas (data URL PNG) — só no boleto da associação. */
+  pixQrCodePng?: string | null;
+  /** Pix "copia e cola" do Asaas. */
+  pixPayload?: string | null;
 }
 
 export interface DemonstrativoFaturaData {
@@ -312,6 +316,8 @@ export async function loadDemonstrativoFaturaData(
     let assocBarras: string | null = null;
     let assocBarrasPng: string | null = null;
     let assocPlaceholder: string | undefined;
+    let assocPixPng: string | null = null;
+    let assocPixPayload: string | null = null;
     if (billing.asaasChargeId) {
       try {
         const idField = await getIdentificationField(billing.asaasChargeId).catch(() => null);
@@ -323,6 +329,13 @@ export async function loadDemonstrativoFaturaData(
           } catch {
             assocBarrasPng = null;
           }
+        }
+        // Pix da mesma cobrança (boleto do Asaas também aceita Pix quando a
+        // conta tem chave cadastrada). Sem Pix, o PDF mostra só o boleto.
+        const pix = await getPixQrCode(billing.asaasChargeId).catch(() => null);
+        if (pix?.encodedImage) {
+          assocPixPng = `data:image/png;base64,${pix.encodedImage}`;
+          assocPixPayload = pix.payload ?? null;
         }
         // Pra confirmar status / fallback do payment se precisar
         await getPayment(billing.asaasChargeId).catch(() => null);
@@ -342,6 +355,8 @@ export async function loadDemonstrativoFaturaData(
       codigoBarras: assocBarras,
       codigoBarrasPng: assocBarrasPng,
       codigoBarrasPlaceholder: assocPlaceholder,
+      pixQrCodePng: assocPixPng,
+      pixPayload: assocPixPayload,
     });
   }
 

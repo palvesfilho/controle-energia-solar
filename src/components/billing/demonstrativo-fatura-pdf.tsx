@@ -31,8 +31,6 @@ const C = {
   peachLabel: "#A85427",
   orange: "#EA6E2C",
   orange2: "#C95A20",
-  boletoRgeBg: "#FCECDF",
-  boletoRgeBorder: "#F3D3BB",
   alertBg: "#FEF6D7",
   alertBorder: "#F0D97A",
   alertInk: "#6B4F0B",
@@ -234,16 +232,13 @@ const s = StyleSheet.create({
     flexDirection: "column",
   },
   boletoAssoc: { borderColor: C.teal500, backgroundColor: C.teal50 },
-  boletoRge: { borderColor: C.orange, backgroundColor: C.boletoRgeBg },
   boletoRow1: { flexDirection: "row", justifyContent: "space-between", marginBottom: 3 },
   // 14/11/2026: +20% (6,5 → 7,8) a pedido do Paulo, para o cliente achar
   // de cara qual boleto é qual.
   boletoWho: { fontSize: 7.8, fontFamily: "Helvetica-Bold", letterSpacing: 0.5 },
   boletoWhoAssoc: { color: C.teal800 },
-  boletoWhoRge: { color: C.orange2 },
   boletoAmount: { fontSize: 11, fontFamily: "Helvetica-Bold" },
   boletoAmountAssoc: { color: C.teal800 },
-  boletoAmountRge: { color: C.orange2 },
   boletoMeta: { fontSize: 7, color: C.ink2, marginBottom: 4 },
   boletoMetaStrong: { fontFamily: "Helvetica-Bold", color: C.ink },
   barcodeArea: {
@@ -253,7 +248,6 @@ const s = StyleSheet.create({
     borderRadius: 3,
     padding: 4,
   },
-  barcodeAreaRge: { borderColor: C.boletoRgeBorder },
   barcodePng: { height: 28, width: "100%" },
   barcodeLine: {
     fontSize: 7,
@@ -373,36 +367,148 @@ function BarChart({ data }: { data: { m: string; consumo: number }[] }) {
   );
 }
 
-// ─── Boleto box ───
-function BoletoBox({ b }: { b: DemonstrativoFaturaBoleto }) {
-  const isAssoc = b.tipo === "associacao";
-  const baseStyle = [s.boletoBase, isAssoc ? s.boletoAssoc : s.boletoRge];
+// ─── Pagamento: Pix do Asaas em destaque + boleto (layout B, 26/11/2026) ───
+const pixSrc = (png: string | null | undefined): string | null =>
+  !png ? null : png.startsWith("data:") ? png : `data:image/png;base64,${png}`;
+
+const sp = StyleSheet.create({
+  // Comuns
+  qrBox: {
+    backgroundColor: C.white,
+    borderWidth: 1,
+    borderColor: C.line,
+    borderRadius: 4,
+    padding: 4,
+    alignItems: "center",
+  },
+  pixTag: {
+    backgroundColor: C.teal800,
+    color: C.white,
+    fontSize: 7,
+    fontFamily: "Helvetica-Bold",
+    letterSpacing: 1,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  copiaLbl: { fontSize: 6.5, fontFamily: "Helvetica-Bold", color: C.muted, letterSpacing: 0.5, marginBottom: 2 },
+  copiaTxt: { fontSize: 6, color: C.ink2, fontFamily: "Courier", lineHeight: 1.25 },
+  copiaBox: {
+    backgroundColor: C.white,
+    borderWidth: 1,
+    borderColor: C.line,
+    borderStyle: "dashed",
+    borderRadius: 3,
+    padding: 4,
+    marginTop: 6,
+  },
+
+  bTop: { flexDirection: "row", gap: 12, alignItems: "flex-start" },
+  bQrImg: { width: 88, height: 88 },
+  bCol: { flex: 1 },
+  bPasso: { flexDirection: "row", alignItems: "flex-start", marginBottom: 1 },
+  bNum: {
+    width: 11,
+    height: 11,
+    borderRadius: 6,
+    backgroundColor: C.orange,
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: 5,
+  },
+  bNumTxt: { color: C.white, fontSize: 6.5, fontFamily: "Helvetica-Bold" },
+  bPassoTxt: { fontSize: 7.5, color: C.ink2, flex: 1 },
+  bDiv: { flexDirection: "row", alignItems: "center", marginTop: 3, marginBottom: 2 },
+  bDivLine: { flex: 1, height: 1, backgroundColor: C.line2 },
+  bDivTxt: { fontSize: 6.5, fontFamily: "Helvetica-Bold", color: C.muted, marginHorizontal: 6, letterSpacing: 0.5 },
+
+});
+
+function CopiaECola({ payload }: { payload: string }) {
   return (
-    <View style={baseStyle}>
+    <View style={sp.copiaBox}>
+      <Text style={sp.copiaLbl}>PIX COPIA E COLA</Text>
+      {/* Quebra em linhas fixas: o código é uma "palavra" só, e o @react-pdf
+          mede errado texto longo sem espaço — sobrava uma 2ª página. */}
+      {(payload.match(/.{1,110}/g) ?? []).map((l, i) => (
+        <Text key={i} style={sp.copiaTxt}>{l}</Text>
+      ))}
+    </View>
+  );
+}
+
+function CabecalhoAssoc({ b }: { b: DemonstrativoFaturaBoleto }) {
+  return (
+    <>
       <View style={s.boletoRow1}>
-        <Text style={[s.boletoWho, isAssoc ? s.boletoWhoAssoc : s.boletoWhoRge]}>
-          {b.titulo.toUpperCase()}
-        </Text>
-        <Text style={[s.boletoAmount, isAssoc ? s.boletoAmountAssoc : s.boletoAmountRge]}>
-          {fmtBRL(b.valor)}
-        </Text>
+        <Text style={[s.boletoWho, s.boletoWhoAssoc]}>{b.titulo.toUpperCase()}</Text>
+        <Text style={[s.boletoAmount, s.boletoAmountAssoc]}>{fmtBRL(b.valor)}</Text>
       </View>
       <Text style={s.boletoMeta}>
         Vencimento <Text style={s.boletoMetaStrong}>{b.vencimento}</Text> · {b.observacao}
       </Text>
-      <View style={!isAssoc ? [s.barcodeArea, s.barcodeAreaRge] : s.barcodeArea}>
-        {b.codigoBarrasPng ? (
-          // eslint-disable-next-line jsx-a11y/alt-text
-          <Image src={b.codigoBarrasPng} style={s.barcodePng} />
+    </>
+  );
+}
+
+function CodigoBarras({ b, alto }: { b: DemonstrativoFaturaBoleto; alto?: number }) {
+  return (
+    <View style={s.barcodeArea}>
+      {b.codigoBarrasPng ? (
+        // eslint-disable-next-line jsx-a11y/alt-text
+        <Image src={b.codigoBarrasPng} style={alto ? [s.barcodePng, { height: alto }] : s.barcodePng} />
+      ) : null}
+      {b.codigoBarras ? (
+        <Text style={s.barcodeLine}>{b.codigoBarras}</Text>
+      ) : (
+        <Text style={s.barcodePlaceholder}>
+          {b.codigoBarrasPlaceholder ?? "Código de barras ainda não gerado."}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+// Pix em destaque (QR grande + passo a passo); boleto vira alternativa.
+function PagamentoPix({ b }: { b: DemonstrativoFaturaBoleto }) {
+  const qr = pixSrc(b.pixQrCodePng);
+  return (
+    <View style={[s.boletoBase, s.boletoAssoc, { marginTop: 5 }]}>
+      <CabecalhoAssoc b={b} />
+      <View style={sp.bTop}>
+        {qr ? (
+          <View style={sp.qrBox}>
+            {/* eslint-disable-next-line jsx-a11y/alt-text */}
+            <Image src={qr} style={sp.bQrImg} />
+          </View>
         ) : null}
-        {b.codigoBarras ? (
-          <Text style={s.barcodeLine}>{b.codigoBarras}</Text>
-        ) : (
-          <Text style={s.barcodePlaceholder}>
-            {b.codigoBarrasPlaceholder ?? "Código de barras ainda não gerado."}
-          </Text>
-        )}
+        <View style={sp.bCol}>
+          {qr ? (
+            <>
+              <Text style={[sp.pixTag, { alignSelf: "flex-start", marginBottom: 3 }]}>PAGUE COM PIX</Text>
+              {[
+                "Abra o app do seu banco e escolha Pix.",
+                "Leia o QR Code ao lado ou use o Pix copia e cola abaixo.",
+                "Confira o valor e o recebedor (Associação Brasil Solar) e confirme.",
+              ].map((p, i) => (
+                <View key={i} style={sp.bPasso}>
+                  <View style={sp.bNum}>
+                    <Text style={sp.bNumTxt}>{i + 1}</Text>
+                  </View>
+                  <Text style={sp.bPassoTxt}>{p}</Text>
+                </View>
+              ))}
+            </>
+          ) : null}
+          <View style={sp.bDiv}>
+            <View style={sp.bDivLine} />
+            <Text style={sp.bDivTxt}>{qr ? "OU PAGUE PELO BOLETO" : "BOLETO"}</Text>
+            <View style={sp.bDivLine} />
+          </View>
+          <CodigoBarras b={b} alto={16} />
+        </View>
       </View>
+      {qr && b.pixPayload ? <CopiaECola payload={b.pixPayload} /> : null}
     </View>
   );
 }
@@ -603,14 +709,17 @@ export function DemonstrativoFaturaPdf({ data }: { data: DemonstrativoFaturaData
 
         {/* BOLETOS */}
         <Text style={s.sectionTitle}>PAGAMENTOS DO PERÍODO</Text>
-        <View style={s.boletoWrap}>
-          {data.boletos.map((b, i) => (
-            <BoletoBox key={i} b={b} />
+        {/* 26/11/2026 — Paulo escolheu o layout B: o boleto da RGE saiu do
+            demonstrativo; fica só a cobrança da associação, com o Pix do
+            Asaas em destaque (QR + passo a passo) e o boleto como alternativa. */}
+        {data.boletos
+          .filter((b) => b.tipo === "associacao")
+          .map((b, i) => (
+            <PagamentoPix key={i} b={b} />
           ))}
-        </View>
 
         {/* ALERTA */}
-        <View style={s.alert}>
+        <View style={s.alert} wrap={false}>
           <Text>
             <Text style={s.alertStrong}>Atenção:</Text> Pague em dia esta fatura para garantir seus
             benefícios, evitando a incidência de multas e juros conforme contrato, bem como sua
