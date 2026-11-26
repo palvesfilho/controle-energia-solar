@@ -111,6 +111,20 @@ export interface InfosimplesRequest {
   email: string;
   senha: string;
   instalacao: string;
+  /**
+   * CPF ou CNPJ do titular da instalação (com ou sem pontuação). Só é enviado
+   * quando o portal pede para escolher o perfil — ver `consultarFatura`.
+   */
+  documentoTitular?: string | null;
+}
+
+/**
+ * Desde nov/2026 o portal da CPFL/RGE pede "Informe o CPF ou CNPJ do titular
+ * para selecionar o perfil" quando o MESMO login enxerga vários titulares
+ * (ex.: o login do financeiro da Dommo, que administra UCs de vários donos).
+ */
+function pedeSelecaoDePerfil(error: InfosimplesApiError): boolean {
+  return error.code === 608 && (error.errors ?? []).some((e) => /selecionar o perfil/i.test(String(e)));
 }
 
 export class InfosimplesApiError extends Error {
@@ -144,8 +158,47 @@ export function descreverErroInfosimples(error: InfosimplesApiError): string {
   return motivos.length ? `${base} — ${[...new Set(motivos)].join(" ")}` : base;
 }
 
+/**
+ * Consulta as faturas. Primeiro SEM documento (é como todas as credenciais
+ * funcionaram até out/2026); se o portal pedir para selecionar o perfil,
+ * repete com `cpf` ou `cnpj` do titular. Não manda o documento de saída
+ * porque o cadastro tem documento errado em parte das usinas (CNPJ da
+ * gestora) e isso poderia derrubar logins que hoje funcionam.
+ */
 export async function consultarFatura(
   params: InfosimplesRequest
+): Promise<InfosimplesBillData[]> {
+  try {
+    return await requisitarFatura(params, null);
+  } catch (error) {
+    if (!(error instanceof InfosimplesApiError) || !pedeSelecaoDePerfil(error)) throw error;
+    const doc = String(params.documentoTitular ?? "").replace(/\D/g, "");
+    if (doc.length !== 11 && doc.length !== 14) {
+      error.errors = [
+        ...(error.errors ?? []),
+        doc
+          ? `O CPF/CNPJ do titular cadastrado (${doc.length} dígitos) é inválido — corrija no cadastro para o sistema escolher o perfil.`
+          : "Cadastre o CPF/CNPJ do titular nesta UC/usina para o sistema escolher o perfil.",
+      ];
+      throw error;
+    }
+    try {
+      return await requisitarFatura(params, doc);
+    } catch (retryError) {
+      if (retryError instanceof InfosimplesApiError) {
+        retryError.errors = [
+          ...(retryError.errors ?? []),
+          `(consulta repetida com o ${doc.length === 11 ? "CPF" : "CNPJ"} do titular ${doc.slice(0, 3)}…)`,
+        ];
+      }
+      throw retryError;
+    }
+  }
+}
+
+async function requisitarFatura(
+  params: InfosimplesRequest,
+  documento: string | null,
 ): Promise<InfosimplesBillData[]> {
   const token = process.env.INFOSIMPLES_API_TOKEN;
   if (!token) {
@@ -163,6 +216,7 @@ export async function consultarFatura(
     instalacao: params.instalacao,
     timeout: "300",
   });
+  if (documento) body.set(documento.length === 11 ? "cpf" : "cnpj", documento);
 
   const response = await fetch(INFOSIMPLES_BASE_URL, {
     method: "POST",

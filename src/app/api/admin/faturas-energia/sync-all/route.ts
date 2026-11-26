@@ -88,7 +88,15 @@ async function syncOne(alvo: SyncAlvo): Promise<SyncResultItem> {
     nome,
   };
 
-  const credential = await prisma.cpflCredential.findUnique({ where: credWhere });
+  const credential = await prisma.cpflCredential.findUnique({
+    where: credWhere,
+    // CPF/CNPJ do titular: o portal pede para escolher o perfil quando o login
+    // enxerga vários titulares (ver consultarFatura).
+    include: {
+      consumerUnit: { select: { cpfCnpj: true } },
+      plant: { select: { cpfCnpj: true } },
+    },
+  });
   if (!credential || !credential.active) {
     return {
       ...base,
@@ -112,6 +120,7 @@ async function syncOne(alvo: SyncAlvo): Promise<SyncResultItem> {
       email: credential.emailCpfl,
       senha,
       instalacao: credential.instalacao,
+      documentoTitular: credential.consumerUnit?.cpfCnpj ?? credential.plant?.cpfCnpj,
     });
 
     let syncedCount = 0;

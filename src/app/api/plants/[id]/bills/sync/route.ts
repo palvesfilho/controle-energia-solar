@@ -45,6 +45,9 @@ export async function POST(
 
   const credential = await prisma.cpflCredential.findUnique({
     where: { plantId: id },
+    // CPF/CNPJ do titular: o portal pede para escolher o perfil quando o login
+    // enxerga vários titulares (ver consultarFatura).
+    include: { plant: { select: { cpfCnpj: true } } },
   });
 
   if (!credential) {
@@ -72,6 +75,7 @@ export async function POST(
       email: credential.emailCpfl,
       senha,
       instalacao: credential.instalacao,
+      documentoTitular: credential.plant?.cpfCnpj,
     });
 
     if (!faturas || faturas.length === 0) {
