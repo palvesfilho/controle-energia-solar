@@ -99,11 +99,11 @@ export async function POST(
       });
     }
 
-    const unit = await prisma.consumerUnit.findUnique({
-      where: { id },
-      select: { plantId: true },
-    });
-
+    // ConsumerBill.plantId = "fatura DA usina" (conta da UC geradora), NÃO "fatura
+    // de UC que faz rateio com a usina". Copiar ConsumerUnit.plantId aqui fazia a
+    // conta do CLIENTE virar a fatura da usina (taxa mínima e kWh injetado errados
+    // na usina do Amélio, MIO3K etc. — 11 faturas corrigidas em 01/12/2026).
+    // Mesma regra do "Sincronizar todas". O plantId existente não é tocado.
     let syncedCount = 0;
 
     for (const fatura of faturas) {
@@ -144,12 +144,10 @@ export async function POST(
         update: {
           ...billDataNoPdf,
           ...(nextPdfUrl ? { pdfUrl: nextPdfUrl } : {}),
-          plantId: unit?.plantId || null,
           syncedAt: new Date(),
         },
         create: {
           consumerUnitId: id,
-          plantId: unit?.plantId || null,
           ...billDataNoPdf,
           pdfUrl: nextPdfUrl ?? null,
           syncedAt: new Date(),
