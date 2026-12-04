@@ -12,6 +12,7 @@ import { prisma } from "@/lib/prisma";
 import { getPayment, getIdentificationField, getPixQrCode } from "@/lib/asaas";
 import { computarAcumulados } from "@/lib/acumulados";
 import { resolverCustoSemDesconto } from "@/lib/billing-calculator";
+import { percentCobradoParaDesconto } from "@/lib/crm-desconto";
 
 export interface DemonstrativoFaturaBoleto {
   tipo: "rge" | "associacao";
@@ -272,12 +273,14 @@ export async function loadDemonstrativoFaturaData(
 
   // % de desconto exibido ao cliente. Nas regras com multiplicador é o desconto
   // real da tela (economia ÷ valor sem desconto — 20% quando o fator é 1,25);
-  // nas demais mantém o percentual de contrato da UC.
-  // Não confundir com `percentCompensado`, que é a fatia cobrada sobre o crédito.
+  // nas demais é o desconto de CONTRATO da UC.
+  // ⚠️ `percentCompensado` é a fatia COBRADA (0,85), não o desconto: até
+  // 04/12/2026 isto fazia `percentCompensado × 100` e o card "DESCONTO TOTAL"
+  // saía 85% para um cliente de 15%. A conversão mora em lib/crm-desconto.ts.
   const descontoPct =
     semDesconto.viaMultiplicador && custoTotalSemDesconto > 0
       ? (economiaMensal / custoTotalSemDesconto) * 100
-      : (uc.percentCompensado ?? 0) * 100;
+      : percentCobradoParaDesconto(uc.percentCompensado) ?? 0;
 
   const mesLabel = mesAnoCurto(billing.mes, billing.ano);
 
