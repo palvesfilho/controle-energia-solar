@@ -120,6 +120,27 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 /**
+ * Filtro da coluna Ações: o que a linha permite fazer agora. Espelha a mesma
+ * ordem de decisão da célula (travas primeiro, depois cobrança/fatura) — se a
+ * célula mudar, mudar aqui também.
+ */
+const ACAO_AGUARDANDO = "Aguardando fatura da distribuidora";
+const ACAO_FATURA_DISPONIVEL = "Fatura disponível — emitir demonstrativo";
+const ACAO_REALIZAR = "Demonstrativo gerado — realizar cobrança";
+const ACAO_EMITIDA = "Cobrança emitida";
+const ACAO_TRAVADA = "Travada (implantação, conferência ou contato)";
+const ORDEM_ACAO = [ACAO_AGUARDANDO, ACAO_FATURA_DISPONIVEL, ACAO_REALIZAR, ACAO_EMITIDA, ACAO_TRAVADA];
+
+function situacaoAcao(r: Row): string {
+  const semEmissao = !r.billing?.asaasChargeId;
+  const podeTentar = r.billing != null || r.faturaDistribuidoraDisponivel;
+  if (semEmissao && podeTentar && (r.emImplantacao || r.contato.bloqueia)) return ACAO_TRAVADA;
+  if (semEmissao && r.conferencia?.trava) return ACAO_TRAVADA;
+  if (r.billing) return r.billing.asaasChargeId ? ACAO_EMITIDA : ACAO_REALIZAR;
+  return r.faturaDistribuidoraDisponivel ? ACAO_FATURA_DISPONIVEL : ACAO_AGUARDANDO;
+}
+
+/**
  * Fora do componente para a identidade do array não mudar a cada render.
  * O status entrou aqui junto com distribuidora e consumidor: os três recortam a
  * mesma lista, e um seletor só oferece o que existe no mês carregado — status
@@ -137,9 +158,10 @@ const FACETAS: Faceta<Row>[] = [
     valor: (r) => (r.emImplantacao ? "Em implantação" : "Faturando"),
   },
   {
-    chave: "distribuidora",
-    label: "Distribuidora",
-    valor: (r) => r.consumerUnit.distribuidora,
+    chave: "acao",
+    label: "Ações",
+    valor: situacaoAcao,
+    ordenar: (a, b) => ORDEM_ACAO.indexOf(a) - ORDEM_ACAO.indexOf(b),
   },
   {
     chave: "consumidor",
@@ -1104,10 +1126,6 @@ export default function FaturamentoUCMesPage() {
                       Nome
                       <FiltroColuna filtro={filtro} chave="consumidor" />
                     </th>
-                    <th className="px-3 py-2 text-left font-medium text-xs uppercase tracking-wide">
-                      Distribuidora
-                      <FiltroColuna filtro={filtro} chave="distribuidora" />
-                    </th>
                     <th className="px-3 py-2 text-right font-medium text-xs uppercase tracking-wide">Cobrança</th>
                     <th className="px-3 py-2 text-center font-medium text-xs uppercase tracking-wide">
                       Status
@@ -1117,7 +1135,10 @@ export default function FaturamentoUCMesPage() {
                       Avisado
                       <FiltroColuna filtro={filtro} chave="contato" />
                     </th>
-                    <th className="px-3 py-2 text-center font-medium text-xs uppercase tracking-wide">Ações</th>
+                    <th className="px-3 py-2 text-center font-medium text-xs uppercase tracking-wide">
+                      Ações
+                      <FiltroColuna filtro={filtro} chave="acao" />
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1169,9 +1190,6 @@ export default function FaturamentoUCMesPage() {
                       <tr key={r.consumerUnit.id} className="border-b last:border-0 hover:bg-muted/30 transition-colors">
                         <td className="px-3 py-2.5 font-mono text-xs">{formatCodigoUc(r.consumerUnit.codigoUc)}</td>
                         <td className="px-3 py-2.5 font-medium">{r.consumerUnit.nome}</td>
-                        <td className="px-3 py-2.5 text-muted-foreground">
-                          {r.consumerUnit.distribuidora ?? "-"}
-                        </td>
                         <td className="px-3 py-2.5 text-right tabular-nums">
                           {r.billing?.valorCobranca != null ? formatBRL(r.billing.valorCobranca) : "-"}
                         </td>
