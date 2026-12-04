@@ -5,7 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { FileText, FileBarChart2, Filter, Search, Send, Receipt, X, XCircle, CheckCircle2, Plug, Hourglass, Mail, MessageCircle, UserX, RefreshCw, ShieldAlert } from "lucide-react";
+import { FileText, FileBarChart2, Filter, Search, Send, Receipt, X, XCircle, CheckCircle2, Plug, Hourglass, Mail, MessageCircle, UserX, RefreshCw, ShieldAlert, Download } from "lucide-react";
 import { toast } from "sonner";
 import { formatMonthYear, formatBRL } from "@/lib/formatters";
 import {
@@ -1265,6 +1265,19 @@ export default function FaturamentoUCMesPage() {
                               </>
                             ) : r.billing ? (
                               <>
+                                {/* 0. BAIXAR COBRANÇA — só depois de emitida. Mesmo
+                                    PDF da pré-visualização, mas salvo direto
+                                    (`?download=1` vira `attachment` na rota). */}
+                                {r.billing.asaasChargeId && (
+                                  <a
+                                    href={`/api/admin/faturamento/unidades-consumidoras/${r.billing.id}/demonstrativo?download=1`}
+                                    download
+                                    title="Baixar o PDF da cobrança"
+                                    className="inline-flex items-center rounded p-1 text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                                  >
+                                    <Download className="h-3.5 w-3.5" />
+                                  </a>
+                                )}
                                 {/* 1. VISUALIZAR COBRANÇA — abre modal com rascunho do PDF */}
                                 {botaoVisualizar}
                                 {/* 2. EDITAR DEMONSTRATIVO — vai pra página de edição */}
