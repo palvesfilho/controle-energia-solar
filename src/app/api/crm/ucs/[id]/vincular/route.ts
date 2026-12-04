@@ -9,6 +9,7 @@ import {
   preencherContatoDoConsumer,
   preencherContatoDoInvestidor,
 } from "@/lib/crm-contato-cadastro";
+import { preencherEnderecoDaUcPelaVenda } from "@/lib/crm-endereco-uc";
 
 /**
  * Liga uma UC assinada no CRM à ConsumerUnit cadastrada aqui, copia os
@@ -103,6 +104,16 @@ export async function POST(
   } catch (err) {
     // Contato é complemento: não desfaz o vínculo nem impede os documentos.
     console.error("[POST /api/crm/ucs/[id]/vincular] contato:", err);
+  }
+
+  // Endereço da venda → cadastro da UC (só campo vazio). Decisão de 04/12/2026:
+  // o endereço da UC é o do Gerador. Ver lib/crm-endereco-uc.ts.
+  if (consumerUnitId) {
+    try {
+      await preencherEnderecoDaUcPelaVenda(consumerUnitId, linha);
+    } catch (err) {
+      console.error("[POST /api/crm/ucs/[id]/vincular] endereço:", err);
+    }
   }
 
   let copia;

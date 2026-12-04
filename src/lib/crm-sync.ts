@@ -32,6 +32,7 @@ import {
   type PropostaCrm,
 } from "@/lib/crm-supabase";
 import { quantidadeExecucao } from "@/lib/execucao-obra-regras";
+import { preencherEnderecosDasUcsVinculadas } from "@/lib/crm-endereco-uc";
 
 export type TipoObra = "INSTALACAO" | "MANUTENCAO";
 export type DestinoGestao = "NENHUM" | "ADESAO" | "USINA_UC" | "MONITORAMENTO";
@@ -114,6 +115,8 @@ export interface ResultadoSync {
   ucsExcluidasPendentes: number;
   /** Linhas sem venda ganha retiradas porque o termo não está assinado. */
   semAssinaturaRetiradas: number;
+  /** UCs vinculadas que ganharam endereço da venda nesta rodada (só campo vazio). */
+  ucsEnderecoPreenchido: number;
   erros: string[];
 }
 
@@ -183,6 +186,7 @@ export async function sincronizarCrm(): Promise<ResultadoSync> {
     vendasExcluidasNoCrm: 0,
     ucsExcluidasPendentes: 0,
     semAssinaturaRetiradas: 0,
+    ucsEnderecoPreenchido: 0,
     erros: [],
   };
 
@@ -546,6 +550,14 @@ export async function sincronizarCrm(): Promise<ResultadoSync> {
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     resultado.erros.push(`marcação de excluídas no CRM: ${msg}`);
+  }
+
+  // Endereço da venda → cadastro da UC (só campo vazio). Ver lib/crm-endereco-uc.ts.
+  try {
+    resultado.ucsEnderecoPreenchido = await preencherEnderecosDasUcsVinculadas();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    resultado.erros.push(`endereço da venda nas UCs: ${msg}`);
   }
 
   resultado.naoClassificados = [...naoClassificados];
