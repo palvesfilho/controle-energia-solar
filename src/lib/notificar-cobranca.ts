@@ -55,6 +55,25 @@ export function notificacaoPropriaAtiva(): boolean {
   return modoNotificacao() !== "off";
 }
 
+/**
+ * 🧪 Exceção de TESTE: pagadores cujo email da cobrança sai PELO ASAAS.
+ *
+ * `ASAAS_NOTIFICAR_TESTE` = CPF/CNPJ separados por vírgula (com ou sem
+ * pontuação). Para esses documentos o pagador e a cobrança vão ao Asaas com a
+ * notificação LIGADA e o NOSSO email é desligado — os dois juntos repetiriam o
+ * envio duplo do teste de 06/09/2026. O WhatsApp continua sendo nosso.
+ * Vazio (padrão) = ninguém; todo o resto segue a regra global acima.
+ */
+export function asaasNotificaDocumento(doc: string | null | undefined): boolean {
+  const d = (doc ?? "").replace(/\D/g, "");
+  if (!d) return false;
+  return (process.env.ASAAS_NOTIFICAR_TESTE ?? "")
+    .split(",")
+    .map((s) => s.replace(/\D/g, ""))
+    .filter(Boolean)
+    .includes(d);
+}
+
 export type StatusCanal =
   | "enviado"
   | "simulado"
@@ -165,7 +184,17 @@ export async function notificarCobranca(
   const textos = await textosDeCobranca();
   const encargos = await getEncargosCobranca();
 
-  const email = await notificarPorEmail(billingId, dados, contato, modo, opcoes, textos.FATURA, encargos);
+  // 🧪 Pagador na exceção de teste: quem manda o email é o Asaas.
+  const docPagador =
+    uc.consumer?.cpfCnpj || uc.consumer?.document || uc.cpfCnpj || null;
+  const email = asaasNotificaDocumento(docPagador)
+    ? {
+        status: "desligado" as const,
+        destino: null,
+        erro: null,
+        aviso: "email enviado pelo Asaas (ASAAS_NOTIFICAR_TESTE)",
+      }
+    : await notificarPorEmail(billingId, dados, contato, modo, opcoes, textos.FATURA, encargos);
   const whatsapp = await notificarPorWhatsapp(billingId, dados, contato, modo, textos.FATURA, encargos);
 
   if (modo === "simulacao") {

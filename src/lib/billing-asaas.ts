@@ -30,7 +30,11 @@ import {
   avaliarContato,
   montarContato,
 } from "@/lib/uc-trava-contato";
-import { notificacaoPropriaAtiva, notificarCobranca } from "@/lib/notificar-cobranca";
+import {
+  asaasNotificaDocumento,
+  notificacaoPropriaAtiva,
+  notificarCobranca,
+} from "@/lib/notificar-cobranca";
 import { randomUUID } from "node:crypto";
 
 export interface EmitResult {
@@ -96,7 +100,9 @@ export async function emitBillingToAsaas(
   // notificação própria estiver ligada, o Asaas fica calado — senão o cliente
   // recebe DOIS emails da mesma cobrança, um nosso e um do gateway, com textos
   // e remetentes diferentes.
-  const asaasDeveNotificar = !notificacaoPropriaAtiva();
+  // Exceção de teste por CPF/CNPJ (ASAAS_NOTIFICAR_TESTE) é aplicada abaixo,
+  // quando o documento do pagador é conhecido.
+  let asaasDeveNotificar = !notificacaoPropriaAtiva();
 
   // Persistir escolhas (data + canais) antes de tentar enviar, para que fique
   // gravado mesmo se o envio ao Asaas falhar.
@@ -196,6 +202,7 @@ export async function emitBillingToAsaas(
 
   const cpfCnpj = pickCpfCnpj(consumer, uc);
   if (!cpfCnpj) return { billingId, ok: false, skipped: "no_cpf_cnpj" };
+  if (asaasNotificaDocumento(cpfCnpj)) asaasDeveNotificar = true;
 
   const dueDate = billing.dataVencimento
     ? billing.dataVencimento.toISOString().slice(0, 10)
