@@ -36,6 +36,15 @@ import {
   textoLembreteWhatsapp,
   textoWhatsappCobranca,
 } from "@/lib/cobranca-mensagens";
+import {
+  ACAO_BOTAO_LABEL,
+  ACOES_BOTAO,
+  BOTAO_PADRAO,
+  getBotaoEmail,
+  setBotaoEmail,
+  validarBotaoEmail,
+  type BotaoEmail,
+} from "@/lib/cobranca-botao";
 
 function autorizado(role: string | undefined): boolean {
   return canAccessSection(role ?? "", "persTextosCobranca");
@@ -52,10 +61,17 @@ export async function GET() {
   if (!session || !autorizado(session.user.role)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  const [textos, encargos] = await Promise.all([textosDeCobranca(), getEncargosCobranca()]);
+  const [textos, encargos, botao] = await Promise.all([
+    textosDeCobranca(),
+    getEncargosCobranca(),
+    getBotaoEmail(),
+  ]);
   return NextResponse.json({
     textos,
     encargos,
+    botao,
+    botaoPadrao: BOTAO_PADRAO,
+    acoesBotao: ACOES_BOTAO.map((valor) => ({ valor, rotulo: ACAO_BOTAO_LABEL[valor] })),
     // O padrão viaja junto para o botão "voltar ao padrão" funcionar sem uma
     // segunda chamada — e para a tela poder mostrar o que mudou.
     padrao: TEXTOS_PADRAO,
@@ -72,7 +88,17 @@ export async function PUT(req: NextRequest) {
   const body = (await req.json().catch(() => ({}))) as {
     textos?: Partial<Record<EstagioCobranca, Partial<TextoEstagio>>>;
     encargos?: { multaPercentual?: unknown; jurosMensalPercentual?: unknown; atrasoFirmeDias?: unknown };
+    botao?: unknown;
   };
+
+  // Botão do email: opcional no corpo (tela antiga não manda) — sem ele, fica
+  // como está.
+  let botaoNovo = null as null | Awaited<ReturnType<typeof getBotaoEmail>>;
+  if (body.botao !== undefined) {
+    const v = validarBotaoEmail(body.botao);
+    if (!v.ok) return NextResponse.json({ error: v.erro }, { status: 400 });
+    botaoNovo = v.valor;
+  }
 
   const textos = {} as TextosCobranca;
   for (const estagio of ESTAGIOS) {
@@ -120,6 +146,7 @@ export async function PUT(req: NextRequest) {
   }
 
   await setTextosDeCobranca(textos);
+  if (botaoNovo) await setBotaoEmail(botaoNovo);
   await setEncargosCobranca({
     multaPercentual: multa,
     jurosMensalPercentual: juros,
@@ -131,8 +158,12 @@ export async function PUT(req: NextRequest) {
       `— multa ${multa}%, juros ${juros}%/mês, tom firme a partir do dia ${firme}`,
   );
 
-  const [salvos, encargos] = await Promise.all([textosDeCobranca(), getEncargosCobranca()]);
-  return NextResponse.json({ textos: salvos, encargos });
+  const [salvos, encargos, botao] = await Promise.all([
+    textosDeCobranca(),
+    getEncargosCobranca(),
+    getBotaoEmail(),
+  ]);
+  return NextResponse.json({ textos: salvos, encargos, botao });
 }
 
 /**
@@ -154,7 +185,20 @@ export async function POST(req: NextRequest) {
     estagio?: EstagioCobranca;
     texto?: Partial<TextoEstagio>;
     encargos?: { multaPercentual?: unknown; jurosMensalPercentual?: unknown; atrasoFirmeDias?: unknown };
+    botao?: unknown;
   };
+
+  // Botão da prévia: o da tela (ainda não salvo). O link é de exemplo, exceto
+  // no endereço fixo, que é o próprio endereço digitado.
+  const LINK_EXEMPLO = "https://gestor.solvesm.eng.br/fatura/exemplo";
+  let botao: BotaoEmail | null = { texto: BOTAO_PADRAO.texto, link: LINK_EXEMPLO };
+  if (body.botao !== undefined) {
+    const v = validarBotaoEmail(body.botao);
+    if (!v.ok) return NextResponse.json({ error: v.erro }, { status: 400 });
+    botao = v.valor.mostrar
+      ? { texto: v.valor.texto, link: v.valor.acao === "URL" ? v.valor.url : LINK_EXEMPLO }
+      : null;
+  }
 
   const estagio: EstagioCobranca = ESTAGIOS.includes(body.estagio as EstagioCobranca)
     ? (body.estagio as EstagioCobranca)
@@ -202,7 +246,7 @@ export async function POST(req: NextRequest) {
     };
     return NextResponse.json({
       assunto: assuntoEmailCobranca(d, texto, encargos),
-      html: htmlEmailCobranca(d, texto, encargos),
+      html: htmlEmailCobranca(d, texto, encargos, botao),
       whatsapp: textoWhatsappCobranca(d, texto, encargos),
     });
   }
@@ -218,7 +262,7 @@ export async function POST(req: NextRequest) {
   };
   return NextResponse.json({
     assunto: assuntoLembrete(d, textos, encargos),
-    html: htmlLembrete(d, textos, encargos),
+    html: htmlLembrete(d, textos, encargos, botao),
     whatsapp: textoLembreteWhatsapp(d, textos, encargos),
   });
 }

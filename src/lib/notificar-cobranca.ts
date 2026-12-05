@@ -30,6 +30,7 @@ import {
   type EncargosCobranca,
 } from "@/lib/cobranca-textos";
 import { enviarEmail, emailConfigurado } from "@/lib/email-transport";
+import { getBotaoEmail, resolverBotaoEmail, type BotaoEmail } from "@/lib/cobranca-botao";
 import { enviarTextoWhatsapp, uazapiConfigurado } from "@/lib/whatsapp-uazapi";
 import { gerarESalvarDemonstrativo } from "@/lib/demonstrativo-pdf";
 import { montarContato, formatarTelefone, type ContatoUc } from "@/lib/uc-trava-contato";
@@ -194,7 +195,18 @@ export async function notificarCobranca(
         erro: null,
         aviso: "email enviado pelo Asaas (ASAAS_NOTIFICAR_TESTE)",
       }
-    : await notificarPorEmail(billingId, dados, contato, modo, opcoes, textos.FATURA, encargos);
+    : await notificarPorEmail(
+        billingId,
+        dados,
+        contato,
+        modo,
+        opcoes,
+        textos.FATURA,
+        encargos,
+        // O botão (mostrar, texto, o que abre) vem de Personalizações → Textos
+        // de cobrança. Ver lib/cobranca-botao.ts.
+        await resolverBotaoEmail(await getBotaoEmail(), billing, dados.linkPagamento),
+      );
   const whatsapp = await notificarPorWhatsapp(billingId, dados, contato, modo, textos.FATURA, encargos);
 
   if (modo === "simulacao") {
@@ -218,6 +230,7 @@ async function notificarPorEmail(
   opcoes: NotificarOpcoes,
   texto: TextoEstagio,
   encargos: EncargosCobranca,
+  botao: BotaoEmail | null,
 ): Promise<ResultadoCanal> {
   if (contato.emails.length === 0) {
     const erro = "Cliente sem email cadastrado";
@@ -270,8 +283,8 @@ async function notificarPorEmail(
       to: contato.emails[0],
       cc: contato.emails.slice(1),
       subject: assunto,
-      html: htmlEmailCobranca(dados, texto, encargos),
-      text: textoEmailCobranca(dados, texto, encargos),
+      html: htmlEmailCobranca(dados, texto, encargos, botao),
+      text: textoEmailCobranca(dados, texto, encargos, botao),
       attachments: pdf
         ? [
             {

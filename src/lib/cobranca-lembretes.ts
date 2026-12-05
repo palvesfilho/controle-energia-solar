@@ -27,6 +27,7 @@ import { enviarEmail, emailConfigurado } from "@/lib/email-transport";
 import { enviarTextoWhatsapp, uazapiConfigurado } from "@/lib/whatsapp-uazapi";
 import { modoNotificacao } from "@/lib/notificar-cobranca";
 import { linkPublicoDaFatura } from "@/lib/fatura-publica";
+import { getBotaoEmail, resolverBotaoEmail } from "@/lib/cobranca-botao";
 import {
   assuntoLembrete,
   htmlLembrete,
@@ -103,6 +104,7 @@ export async function dispararLembretesDoDia(
   // do disparo faria dois clientes do mesmo dia receberem textos diferentes.
   const textos = await textosDeCobranca();
   const encargos = await getEncargosCobranca();
+  const botaoCfg = await getBotaoEmail();
   const base: ResultadoLembretes = {
     modo,
     cadenciaAtiva: cadencia.ativos,
@@ -156,13 +158,14 @@ export async function dispararLembretesDoDia(
     };
 
     if (cadencia.canais.email && contato.emails.length > 0) {
+      const botao = await resolverBotaoEmail(botaoCfg, b, dados.link);
       await umLembrete(base, b.id, qual, "EMAIL", contato.emails.join("; "), modo, () =>
         enviarEmail({
           to: contato.emails[0],
           cc: contato.emails.slice(1),
           subject: assuntoLembrete(dados, textos, encargos),
-          html: htmlLembrete(dados, textos, encargos),
-          text: textoLembreteEmail(dados, textos, encargos),
+          html: htmlLembrete(dados, textos, encargos, botao),
+          text: textoLembreteEmail(dados, textos, encargos, botao),
         }).then(() => undefined),
       );
     }

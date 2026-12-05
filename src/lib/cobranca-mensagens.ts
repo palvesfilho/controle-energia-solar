@@ -34,6 +34,15 @@ import {
   type NomeVariavel,
 } from "@/lib/cobranca-textos";
 import { escapeHtml, paragrafosHtml as paragrafos } from "@/lib/texto-variaveis";
+import { BOTAO_PADRAO, type BotaoEmail } from "@/lib/cobranca-botao";
+
+/**
+ * O botão de sempre (texto padrão, link da fatura) — usado quando o chamador
+ * não resolveu a configuração da tela (prévias antigas, testes).
+ */
+function botaoPadrao(link: string | null): BotaoEmail | null {
+  return link ? { texto: BOTAO_PADRAO.texto, link } : null;
+}
 
 const MES_LABEL = [
   "jan", "fev", "mar", "abr", "mai", "jun",
@@ -251,10 +260,11 @@ export function textoEmailCobranca(
   d: DadosCobranca,
   texto: TextoEstagio = TEXTOS_PADRAO.FATURA,
   encargos: EncargosCobranca = ENCARGOS_PADRAO,
+  botao: BotaoEmail | null = botaoPadrao(d.linkPagamento),
 ): string {
   const v = valoresDasVariaveis({ ...d, link: d.linkPagamento }, encargos);
   const corpo = render(texto.corpoEmail, TEXTOS_PADRAO.FATURA.corpoEmail, v, "FATURA/email");
-  return corpoEmailComRodape(corpo, d.valor, d.vencimento, d.linkPagamento);
+  return corpoEmailComRodape(corpo, d.valor, d.vencimento, botao);
 }
 
 /**
@@ -268,14 +278,14 @@ function corpoEmailComRodape(
   corpo: string,
   valor: number,
   vencimento: Date | null,
-  link: string | null,
+  botao: BotaoEmail | null,
 ): string {
   return [
     corpo,
     "",
     `Valor a pagar: ${moeda(valor)}`,
     `Vencimento: ${dataBR(vencimento)}`,
-    ...(link ? ["", `Pagar e ver o demonstrativo: ${link}`] : []),
+    ...(botao ? ["", `${botao.texto}: ${botao.link}`] : []),
     "",
     `Dúvidas: responda este email ou escreva para ${emailSuporte()}.`,
     "",
@@ -313,10 +323,10 @@ function htmlEmailBase(opcoes: {
   corpo: string;
   valor: number;
   vencimento: Date | null;
-  link: string | null;
+  botao: BotaoEmail | null;
 }): string {
-  const botao = opcoes.link
-    ? `<p style="margin:0 0 18px"><a href="${opcoes.link}" style="display:inline-block;background:#1B5E54;color:#fff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 22px;border-radius:6px">Pagar por PIX ou boleto</a></p>`
+  const botao = opcoes.botao
+    ? `<p style="margin:0 0 18px"><a href="${escapeHtml(opcoes.botao.link)}" style="display:inline-block;background:#1B5E54;color:#fff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 22px;border-radius:6px">${escapeHtml(opcoes.botao.texto)}</a></p>`
     : "";
 
   return `<!doctype html>
@@ -354,6 +364,7 @@ export function htmlEmailCobranca(
   d: DadosCobranca,
   texto: TextoEstagio = TEXTOS_PADRAO.FATURA,
   encargos: EncargosCobranca = ENCARGOS_PADRAO,
+  botao: BotaoEmail | null = botaoPadrao(d.linkPagamento),
 ): string {
   const v = valoresDasVariaveis({ ...d, link: d.linkPagamento }, encargos);
   return htmlEmailBase({
@@ -361,7 +372,7 @@ export function htmlEmailCobranca(
     corpo: render(texto.corpoEmail, TEXTOS_PADRAO.FATURA.corpoEmail, v, "FATURA/email"),
     valor: d.valor,
     vencimento: d.vencimento,
-    link: d.linkPagamento,
+    botao,
   });
 }
 
@@ -429,17 +440,19 @@ export function textoLembreteEmail(
   d: DadosLembrete,
   textos: TextosCobranca = TEXTOS_PADRAO,
   encargos: EncargosCobranca = ENCARGOS_PADRAO,
+  botao: BotaoEmail | null = botaoPadrao(d.link),
 ): string {
   const e = estagioDoLembrete(d, encargos);
   const v = valoresDasVariaveis(d, encargos);
   const corpo = render(textos[e].corpoEmail, TEXTOS_PADRAO[e].corpoEmail, v, `${e}/email`);
-  return corpoEmailComRodape(corpo, d.valor, d.vencimento, d.link);
+  return corpoEmailComRodape(corpo, d.valor, d.vencimento, botao);
 }
 
 export function htmlLembrete(
   d: DadosLembrete,
   textos: TextosCobranca = TEXTOS_PADRAO,
   encargos: EncargosCobranca = ENCARGOS_PADRAO,
+  botao: BotaoEmail | null = botaoPadrao(d.link),
 ): string {
   const e = estagioDoLembrete(d, encargos);
   const v = valoresDasVariaveis(d, encargos);
@@ -448,6 +461,6 @@ export function htmlLembrete(
     corpo: render(textos[e].corpoEmail, TEXTOS_PADRAO[e].corpoEmail, v, `${e}/email`),
     valor: d.valor,
     vencimento: d.vencimento,
-    link: d.link,
+    botao,
   });
 }

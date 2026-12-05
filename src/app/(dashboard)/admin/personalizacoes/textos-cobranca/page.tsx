@@ -57,9 +57,19 @@ interface Variavel {
   ajuda: string;
 }
 
+interface BotaoEmail {
+  mostrar: boolean;
+  texto: string;
+  acao: string;
+  url: string;
+}
+
 interface Carga {
   textos: Record<Estagio, TextoEstagio>;
   encargos: Encargos;
+  botao: BotaoEmail;
+  botaoPadrao: BotaoEmail;
+  acoesBotao: { valor: string; rotulo: string }[];
   padrao: Record<Estagio, TextoEstagio>;
   variaveis: Variavel[];
 }
@@ -74,6 +84,7 @@ export default function TextosCobrancaPage() {
   const [carga, setCarga] = useState<Carga | null>(null);
   const [textos, setTextos] = useState<Record<Estagio, TextoEstagio> | null>(null);
   const [encargos, setEncargos] = useState<Encargos | null>(null);
+  const [botao, setBotao] = useState<BotaoEmail | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [salvando, setSalvando] = useState(false);
   const [previa, setPrevia] = useState<{ estagio: Estagio; dados: Previa } | null>(null);
@@ -87,6 +98,7 @@ export default function TextosCobrancaPage() {
       setCarga(j);
       setTextos(j.textos);
       setEncargos(j.encargos);
+      setBotao(j.botao);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Falha ao carregar");
     } finally {
@@ -115,7 +127,7 @@ export default function TextosCobrancaPage() {
       const r = await fetch("/api/admin/textos-cobranca", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ estagio, texto: textos[estagio], encargos }),
+        body: JSON.stringify({ estagio, texto: textos[estagio], encargos, botao }),
       });
       const j = await r.json();
       if (!r.ok) {
@@ -135,14 +147,14 @@ export default function TextosCobrancaPage() {
       const r = await fetch("/api/admin/textos-cobranca", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ textos, encargos }),
+        body: JSON.stringify({ textos, encargos, botao }),
       });
       const j = await r.json();
       if (!r.ok) {
         toast.error(j.error ?? "Não foi possível salvar");
         return;
       }
-      toast.success("Textos e encargos salvos");
+      toast.success("Textos, encargos e botão salvos");
       await carregar();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Falha ao salvar");
@@ -177,7 +189,7 @@ export default function TextosCobrancaPage() {
 
       {carregando && !textos ? (
         <p className="py-8 text-center text-sm text-muted-foreground">Carregando...</p>
-      ) : !textos || !encargos || !carga ? (
+      ) : !textos || !encargos || !carga || !botao ? (
         <p className="py-8 text-center text-sm text-muted-foreground">
           Não foi possível carregar a configuração.
         </p>
@@ -241,6 +253,92 @@ export default function TextosCobrancaPage() {
             </CardContent>
           </Card>
 
+          {/* ── BOTÃO DO EMAIL ───────────────────────────────────────── */}
+          <Card>
+            <CardContent className="space-y-4 p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-semibold">Botão do email</h2>
+                  <p className="text-xs text-muted-foreground">
+                    O botão verde abaixo do valor e do vencimento, em todos os emails de cobrança
+                    (fatura e lembretes). Use &quot;Ver como fica&quot; num estágio para conferir.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBotao({ ...carga.botaoPadrao });
+                    toast.success("Botão voltou ao padrão — salve para valer.");
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors hover:bg-muted"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Voltar ao padrão
+                </button>
+              </div>
+
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={botao.mostrar}
+                  onChange={(e) => setBotao({ ...botao, mostrar: e.target.checked })}
+                  className="h-4 w-4"
+                />
+                Mostrar o botão no email
+              </label>
+
+              {botao.mostrar && (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Campo
+                    rotulo="Texto do botão"
+                    valor={botao.texto}
+                    onChange={(v) => setBotao({ ...botao, texto: v })}
+                    ajuda="Até 40 caracteres. Ex.: Ver minha fatura, Pagar agora."
+                  />
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                      O que o botão abre
+                    </label>
+                    <select
+                      value={botao.acao}
+                      onChange={(e) => setBotao({ ...botao, acao: e.target.value })}
+                      className="w-full rounded-lg border bg-background px-3 py-1.5 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                    >
+                      {carga.acoesBotao.map((a) => (
+                        <option key={a.valor} value={a.valor}>
+                          {a.rotulo}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-xs text-muted-foreground">
+                      Se o link escolhido não existir para uma cobrança, o botão leva à nossa
+                      página da fatura.
+                    </p>
+                  </div>
+                  {botao.acao === "URL" && (
+                    <Campo
+                      rotulo="Endereço do botão"
+                      valor={botao.url}
+                      onChange={(v) => setBotao({ ...botao, url: v })}
+                      ajuda="Começando com https:// — ex.: https://wa.me/5555999999999"
+                    />
+                  )}
+                </div>
+              )}
+
+              {!botao.mostrar && (
+                <p className="flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400">
+                  <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    Sem o botão, o cliente só paga pelo PDF anexado (ou por um{" "}
+                    <code>{"{{link}}"}</code> no texto). Quem não abre anexo fica sem saída no
+                    email.
+                  </span>
+                </p>
+              )}
+            </CardContent>
+          </Card>
+
           {/* ── OS QUATRO ESTÁGIOS ───────────────────────────────────── */}
           {ESTAGIOS.map((estagio) => (
             <Card key={estagio}>
@@ -281,7 +379,7 @@ export default function TextosCobrancaPage() {
                   rotulo="Texto do email"
                   valor={textos[estagio].corpoEmail}
                   onChange={(v) => editar(estagio, "corpoEmail", v)}
-                  ajuda="Linha em branco separa parágrafos. Valor, vencimento e botão de pagar entram automaticamente abaixo do texto."
+                  ajuda="Linha em branco separa parágrafos. Valor, vencimento e o botão (configurado acima) entram automaticamente abaixo do texto."
                 />
 
                 <Area
@@ -326,7 +424,7 @@ export default function TextosCobrancaPage() {
               className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-1.5 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:opacity-50"
             >
               <Save className="h-4 w-4" />
-              {salvando ? "Salvando..." : "Salvar textos e encargos"}
+              {salvando ? "Salvando..." : "Salvar textos, encargos e botão"}
             </button>
             <span className="text-xs text-muted-foreground">
               Vale para os próximos envios. Mensagem já enviada não muda.

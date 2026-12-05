@@ -28,6 +28,8 @@ export const APP_SETTING_KEYS = {
   cobrancaMultaPercentual: "cobranca.multaPercentual",
   cobrancaJurosMensalPercentual: "cobranca.jurosMensalPercentual",
   cobrancaAtrasoFirmeDias: "cobranca.atrasoFirmeDias",
+  // Botão do email de cobrança (JSON). Ver `lib/cobranca-botao.ts`.
+  cobrancaBotaoEmail: "cobranca.botaoEmail",
 } as const;
 
 export const APP_SETTING_DEFAULTS = {
