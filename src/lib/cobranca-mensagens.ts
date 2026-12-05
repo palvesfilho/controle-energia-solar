@@ -85,7 +85,20 @@ export function primeiroNome(nomeCompleto: string): string {
   return p.charAt(0).toUpperCase() + p.slice(1).toLowerCase();
 }
 
+/**
+ * O resumo de economia do mês — os MESMOS números dos cards do demonstrativo
+ * em PDF (vêm de `loadDemonstrativoFaturaData`, ver `lib/resumo-economia.ts`).
+ * `null` quando não deu para calcular: o email sai com o quadro de antes.
+ */
+export interface ResumoEconomia {
+  custoSemDesconto: number;
+  custoComDesconto: number;
+  economia: number;
+}
+
 export interface DadosCobranca {
+  /** Resumo de economia do mês (opcional). */
+  resumo?: ResumoEconomia | null;
   clienteNome: string;
   mes: number;
   ano: number;
@@ -123,6 +136,7 @@ interface DadosDaVariavel {
   vencimento: Date | null;
   link: string | null;
   diasAtraso?: number;
+  resumo?: ResumoEconomia | null;
 }
 
 /**
@@ -147,6 +161,9 @@ function valoresDasVariaveis(
     vencimento: dataBR(d.vencimento),
     link: d.link ?? "",
     diasAtraso: String(d.diasAtraso ?? 0),
+    custoSemDesconto: d.resumo ? moeda(d.resumo.custoSemDesconto) : "—",
+    custoComDesconto: d.resumo ? moeda(d.resumo.custoComDesconto) : "—",
+    economia: d.resumo ? moeda(d.resumo.economia) : "—",
     multa: percentualBR(encargos.multaPercentual),
     juros: encargos.jurosMensalPercentual
       ? `${percentualBR(encargos.jurosMensalPercentual)} ao mês`
@@ -264,7 +281,7 @@ export function textoEmailCobranca(
 ): string {
   const v = valoresDasVariaveis({ ...d, link: d.linkPagamento }, encargos);
   const corpo = render(texto.corpoEmail, TEXTOS_PADRAO.FATURA.corpoEmail, v, "FATURA/email");
-  return corpoEmailComRodape(corpo, d.valor, d.vencimento, botao);
+  return corpoEmailComRodape(corpo, d.valor, d.vencimento, botao, d.resumo ?? null);
 }
 
 /**
@@ -279,12 +296,12 @@ function corpoEmailComRodape(
   valor: number,
   vencimento: Date | null,
   botao: BotaoEmail | null,
+  resumo: ResumoEconomia | null = null,
 ): string {
   return [
     corpo,
     "",
-    `Valor a pagar: ${moeda(valor)}`,
-    `Vencimento: ${dataBR(vencimento)}`,
+    ...linhasDoQuadro(valor, vencimento, resumo).map(([r, v]) => `${r}: ${v}`),
     ...(botao ? ["", `${botao.texto}: ${botao.link}`] : []),
     "",
     `Dúvidas: responda este email ou escreva para ${emailSuporte()}.`,
@@ -318,12 +335,45 @@ function timbreEmail(): string {
  * precisou ser inserido duas vezes. Agora a moldura é uma só: timbre, título,
  * o texto do operador, o quadro de valor e vencimento, o botão e o rodapé.
  */
+/**
+ * As linhas do quadro do email (HTML e texto puro usam a mesma lista).
+ *
+ * Com o resumo: custo sem desconto, custo com desconto, economia e vencimento —
+ * pedido do Paulo em 05/12/2026. "Valor deste boleto" só entra quando difere
+ * do custo com desconto (regra em que o cliente paga a RGE à parte): sem ela, o
+ * cliente leria o custo do mês como o valor do boleto.
+ * Sem o resumo: o quadro de sempre (valor a pagar e vencimento).
+ */
+function linhasDoQuadro(
+  valor: number,
+  vencimento: Date | null,
+  resumo: ResumoEconomia | null,
+): [rotulo: string, valor: string, destaque: boolean][] {
+  if (!resumo) {
+    return [
+      ["Valor a pagar", moeda(valor), true],
+      ["Vencimento", dataBR(vencimento), false],
+    ];
+  }
+  const linhas: [string, string, boolean][] = [
+    ["Custo total sem desconto", moeda(resumo.custoSemDesconto), false],
+    ["Custo com desconto", moeda(resumo.custoComDesconto), false],
+    ["Economia mensal", moeda(resumo.economia), true],
+  ];
+  if (Math.abs(resumo.custoComDesconto - valor) >= 0.01) {
+    linhas.push(["Valor deste boleto", moeda(valor), true]);
+  }
+  linhas.push(["Vencimento", dataBR(vencimento), false]);
+  return linhas;
+}
+
 function htmlEmailBase(opcoes: {
   titulo: string;
   corpo: string;
   valor: number;
   vencimento: Date | null;
   botao: BotaoEmail | null;
+  resumo?: ResumoEconomia | null;
 }): string {
   const botao = opcoes.botao
     ? `<p style="margin:0 0 18px"><a href="${escapeHtml(opcoes.botao.link)}" style="display:inline-block;background:#1B5E54;color:#fff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 22px;border-radius:6px">${escapeHtml(opcoes.botao.texto)}</a></p>`
@@ -339,14 +389,16 @@ function htmlEmailBase(opcoes: {
     <h1 style="font-size:18px;font-weight:700;color:#1B5E54;margin:0 0 12px">${escapeHtml(opcoes.titulo)}</h1>
     ${paragrafosHtml(opcoes.corpo)}
     <table style="width:100%;border-collapse:collapse;margin:8px 0 18px">
-      <tr>
-        <td style="padding:8px 0;font-size:13px;color:#6b7280">Valor a pagar</td>
-        <td style="padding:8px 0;font-size:15px;font-weight:700;color:#1B5E54;text-align:right">${moeda(opcoes.valor)}</td>
-      </tr>
-      <tr>
-        <td style="padding:8px 0;font-size:13px;color:#6b7280;border-top:1px solid #e5e7eb">Vencimento</td>
-        <td style="padding:8px 0;font-size:14px;font-weight:600;color:#111827;text-align:right;border-top:1px solid #e5e7eb">${dataBR(opcoes.vencimento)}</td>
-      </tr>
+      ${linhasDoQuadro(opcoes.valor, opcoes.vencimento, opcoes.resumo ?? null)
+        .map(([rotulo, valor, destaque], i) => {
+          const borda = i > 0 ? "border-top:1px solid #e5e7eb;" : "";
+          const cor = destaque ? "font-size:15px;font-weight:700;color:#1B5E54" : "font-size:14px;font-weight:600;color:#111827";
+          return `<tr>
+        <td style="padding:8px 0;font-size:13px;color:#6b7280;${borda}">${rotulo}</td>
+        <td style="padding:8px 0;${cor};text-align:right;${borda}">${valor}</td>
+      </tr>`;
+        })
+        .join("")}
     </table>
     ${botao}
     <p style="font-size:12px;color:#6b7280;margin:18px 0 0">
@@ -373,6 +425,7 @@ export function htmlEmailCobranca(
     valor: d.valor,
     vencimento: d.vencimento,
     botao,
+    resumo: d.resumo ?? null,
   });
 }
 
@@ -404,6 +457,7 @@ export interface DadosLembrete {
   link: string | null;
   tipo: "ANTES" | "ATRASO";
   diasAtraso: number;
+  resumo?: ResumoEconomia | null;
 }
 
 /** Qual redação usar: a de atraso recente ou a de atraso prolongado. */
@@ -445,7 +499,7 @@ export function textoLembreteEmail(
   const e = estagioDoLembrete(d, encargos);
   const v = valoresDasVariaveis(d, encargos);
   const corpo = render(textos[e].corpoEmail, TEXTOS_PADRAO[e].corpoEmail, v, `${e}/email`);
-  return corpoEmailComRodape(corpo, d.valor, d.vencimento, botao);
+  return corpoEmailComRodape(corpo, d.valor, d.vencimento, botao, d.resumo ?? null);
 }
 
 export function htmlLembrete(
@@ -462,5 +516,6 @@ export function htmlLembrete(
     valor: d.valor,
     vencimento: d.vencimento,
     botao,
+    resumo: d.resumo ?? null,
   });
 }

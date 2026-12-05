@@ -28,6 +28,7 @@ import { enviarTextoWhatsapp, uazapiConfigurado } from "@/lib/whatsapp-uazapi";
 import { modoNotificacao } from "@/lib/notificar-cobranca";
 import { linkPublicoDaFatura } from "@/lib/fatura-publica";
 import { getBotaoEmail, resolverBotaoEmail } from "@/lib/cobranca-botao";
+import { resumoEconomiaDaCobranca } from "@/lib/resumo-economia";
 import {
   assuntoLembrete,
   htmlLembrete,
@@ -155,6 +156,8 @@ export async function dispararLembretesDoDia(
       link: b.tokenPublico ? linkPublicoDaFatura(b.tokenPublico) : b.asaasInvoiceUrl,
       tipo: qual.tipo,
       diasAtraso: qual.tipo === "ATRASO" ? qual.dia : 0,
+      // Mesmos números do demonstrativo; vale para email e WhatsApp.
+      resumo: await resumoEconomiaDaCobranca(b.id),
     };
 
     if (cadencia.canais.email && contato.emails.length > 0) {

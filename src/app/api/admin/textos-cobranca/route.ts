@@ -237,6 +237,7 @@ export async function POST(req: NextRequest) {
     ano: 2026,
     valor: 487.32,
     vencimento: new Date(2026, 8, 20),
+    resumo: { custoSemDesconto: 609.15, custoComDesconto: 487.32, economia: 121.83 },
   };
 
   if (estagio === "FATURA") {

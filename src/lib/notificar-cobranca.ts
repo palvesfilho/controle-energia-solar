@@ -31,6 +31,7 @@ import {
 } from "@/lib/cobranca-textos";
 import { enviarEmail, emailConfigurado } from "@/lib/email-transport";
 import { getBotaoEmail, resolverBotaoEmail, type BotaoEmail } from "@/lib/cobranca-botao";
+import { resumoEconomiaDaCobranca } from "@/lib/resumo-economia";
 import { enviarTextoWhatsapp, uazapiConfigurado } from "@/lib/whatsapp-uazapi";
 import { gerarESalvarDemonstrativo } from "@/lib/demonstrativo-pdf";
 import { montarContato, formatarTelefone, type ContatoUc } from "@/lib/uc-trava-contato";
@@ -175,6 +176,8 @@ export async function notificarCobranca(
     valor: billing.valorCobranca ?? 0,
     vencimento: billing.dataVencimento,
     linkPagamento: linkDePagamento(billing),
+    // Custo sem/com desconto e economia — os números do PDF anexado.
+    resumo: await resumoEconomiaDaCobranca(billingId),
     codigoUc: uc.codigoUc,
   };
 
