@@ -1183,7 +1183,7 @@ export default function FaturamentoUCMesPage() {
                         className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 transition-colors text-xs font-medium"
                       >
                         <FileText className="h-3.5 w-3.5" />
-                        Visualizar Cobrança
+                        Visualizar
                       </button>
                     ) : null;
                     return (
@@ -1298,15 +1298,29 @@ export default function FaturamentoUCMesPage() {
                                 )}
                                 {/* 1. VISUALIZAR COBRANÇA — abre modal com rascunho do PDF */}
                                 {botaoVisualizar}
-                                {/* 2. EDITAR DEMONSTRATIVO — vai pra página de edição */}
-                                <Link
-                                  href={`/admin/faturamento/unidades-consumidoras/${mesParam}/${r.billing.id}`}
-                                  title="Editar valores e datas do demonstrativo"
-                                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-amber-100 text-amber-800 hover:bg-amber-200 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-900/40 transition-colors text-xs font-medium"
-                                >
-                                  <FileBarChart2 className="h-3.5 w-3.5" />
-                                  Editar Demonstrativo
-                                </Link>
+                                {/* 2. EDITAR — vai pra página de edição. Depois de
+                                    emitida a cobrança fica DESABILITADO: o boleto já
+                                    saiu com esses valores. Só volta se a cobrança
+                                    for cancelada (pedido do Paulo, 06/12/2026). */}
+                                {r.billing.asaasChargeId && r.status !== "CANCELADO" ? (
+                                  <span
+                                    aria-disabled="true"
+                                    title="Cobrança já emitida — para editar, cancele a cobrança primeiro"
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-100 text-slate-400 dark:bg-slate-800 dark:text-slate-500 text-xs font-medium cursor-not-allowed"
+                                  >
+                                    <FileBarChart2 className="h-3.5 w-3.5" />
+                                    Editar
+                                  </span>
+                                ) : (
+                                  <Link
+                                    href={`/admin/faturamento/unidades-consumidoras/${mesParam}/${r.billing.id}`}
+                                    title="Editar valores e datas do demonstrativo"
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-amber-100 text-amber-800 hover:bg-amber-200 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-900/40 transition-colors text-xs font-medium"
+                                  >
+                                    <FileBarChart2 className="h-3.5 w-3.5" />
+                                    Editar
+                                  </Link>
+                                )}
                                 {/* 3. VALIDAR DEMONSTRATIVO — toggle (só antes de emitir) */}
                                 {!r.billing.asaasChargeId && (
                                   <button
@@ -1327,8 +1341,8 @@ export default function FaturamentoUCMesPage() {
                                   >
                                     <CheckCircle2 className="h-3.5 w-3.5" />
                                     {r.billing.demonstrativoValidadoEm
-                                      ? "Demonstrativo Validado"
-                                      : "Validar Demonstrativo"}
+                                      ? "Validado"
+                                      : "Validar"}
                                   </button>
                                 )}
                                 {(() => {

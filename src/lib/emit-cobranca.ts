@@ -74,7 +74,7 @@ export async function emitirCobrancaComDemonstrativo(
       ok: false,
       billingId,
       error:
-        "Demonstrativo ainda não foi validado — clique em 'Validar Demonstrativo' antes de realizar a cobrança.",
+        "Demonstrativo ainda não foi validado — clique em 'Validar' antes de realizar a cobrança.",
     };
   }
 
