@@ -139,16 +139,21 @@ export async function GET(req: NextRequest) {
     })(),
     contato: (() => {
       const c = contatos.get(u.id);
+      // 🪤 NÃO usar `c?.pendencia ?? "..."`: em UC com cadastro COMPLETO a
+      // pendência é `null`, e o `??` trocava esse null pela frase de erro —
+      // a tela chegou a dizer "135 UCs precisam de cadastro de contato" quando
+      // eram 5. O fallback vale só quando a UC nem voltou da consulta.
+      const pendencia = c ? c.pendencia : "a UC não tem cliente vinculado";
       return {
         temEmail: c?.temEmail ?? false,
         temTelefone: c?.temTelefone ?? false,
         emails: c?.emails ?? [],
         telefone: c?.telefone ?? null,
         telefoneCadastrado: c?.telefoneCadastrado ?? null,
-        pendencia: c?.pendencia ?? "a UC não tem cliente vinculado",
+        pendencia,
         // Separado de `pendencia` de propósito: com a trava desligada a
         // pendência continua aparecendo na tela, mas não impede cobrar.
-        bloqueia: travaContato && !!(c?.pendencia ?? true),
+        bloqueia: travaContato && !!pendencia,
       };
     })(),
   }));
