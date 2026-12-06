@@ -278,7 +278,7 @@ export async function populateBillingFromBill(
       ? valorCompensado - (valorCobranca - (valorTotalRGE ?? 0) - (devolucao ?? 0))
       : null;
 
-  const dataVencimento = computarVencimento(
+  const dataVencimentoPadrao = computarVencimento(
     uc.regraVencimento,
     uc.valorVencimento,
     bill.anoReferencia,
@@ -294,8 +294,14 @@ export async function populateBillingFromBill(
         mes: bill.mesReferencia,
       },
     },
-    select: { id: true, asaasChargeId: true },
+    select: { id: true, asaasChargeId: true, dataVencimento: true, dataVencimentoManual: true },
   });
+
+  // Data digitada pelo operador prevalece sobre o padrão da regra da UC.
+  const dataVencimento =
+    existing?.dataVencimentoManual && existing.dataVencimento
+      ? existing.dataVencimento
+      : dataVencimentoPadrao;
 
   if (existing?.asaasChargeId) {
     return {

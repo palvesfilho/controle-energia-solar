@@ -88,9 +88,23 @@ export async function PUT(req: NextRequest, ctx: RouteCtx) {
     (k) => body[k] !== undefined,
   );
 
+  // Data digitada ≠ data gravada (o padrão da regra) → passa a valer a do
+  // operador, e o recálculo da fatura não volta mais ao padrão. Apagar a data
+  // devolve o controle à regra da UC. Reenviar a MESMA data não muda nada.
+  let dataVencimentoManual: boolean | undefined;
+  if (body.dataVencimento !== undefined) {
+    const nova = body.dataVencimento ? new Date(body.dataVencimento) : null;
+    const atual = billing.dataVencimento;
+    if (!nova) dataVencimentoManual = false;
+    else if (!atual || atual.toISOString().slice(0, 10) !== nova.toISOString().slice(0, 10)) {
+      dataVencimentoManual = true;
+    }
+  }
+
   const updated = await prisma.consumerUnitBilling.update({
     where: { id },
     data: {
+      ...(dataVencimentoManual !== undefined && { dataVencimentoManual }),
       ...(body.valorFatura !== undefined && {
         valorFatura: body.valorFatura === null || body.valorFatura === "" ? null : Number(body.valorFatura),
       }),

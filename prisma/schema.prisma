@@ -741,6 +741,10 @@ model ConsumerUnitBilling {
   valorCobranca   Float? @map("valor_cobranca") // R$ a cobrar do consumidor
 
   dataVencimento DateTime? @map("data_vencimento")
+  // true = a data foi DIGITADA pelo operador (Salvar / emissão) e difere da
+  // que a regra da UC calcularia. O recálculo da fatura (sync, reparse,
+  // conferência) preserva a data digitada em vez de voltar ao padrão.
+  dataVencimentoManual Boolean @default(false) @map("data_vencimento_manual")
   observacoes    String?
 
   // Status: PENDENTE → ENVIADO_ASAAS → PARCIALMENTE_PAGO → PAGO | ATRASADO | CANCELADO

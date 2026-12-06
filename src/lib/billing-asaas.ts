@@ -107,7 +107,18 @@ export async function emitBillingToAsaas(
   // Persistir escolhas (data + canais) antes de tentar enviar, para que fique
   // gravado mesmo se o envio ao Asaas falhar.
   const prefUpdates: Record<string, unknown> = {};
-  if (options.dataVencimento !== undefined) prefUpdates.dataVencimento = options.dataVencimento;
+  if (options.dataVencimento !== undefined) {
+    prefUpdates.dataVencimento = options.dataVencimento;
+    // Data editada na janela de emissão ≠ padrão gravado → vale a do operador
+    // (e o recálculo da fatura não a desfaz se o envio ao Asaas falhar).
+    const atual = await prisma.consumerUnitBilling.findUnique({
+      where: { id: billingId },
+      select: { dataVencimento: true },
+    });
+    const ymd = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
+    if (!options.dataVencimento) prefUpdates.dataVencimentoManual = false;
+    else if (ymd(atual?.dataVencimento) !== ymd(options.dataVencimento)) prefUpdates.dataVencimentoManual = true;
+  }
   if (options.notificarEmail !== undefined) prefUpdates.notificarEmail = options.notificarEmail;
   if (options.notificarWhatsapp !== undefined) prefUpdates.notificarWhatsapp = options.notificarWhatsapp;
   if (Object.keys(prefUpdates).length > 0) {
