@@ -150,6 +150,7 @@ export const REGRAS_REMUNERACAO: { value: string; label: string; calcula: boolea
 
 export const REGRAS_VENCIMENTO: { value: string; label: string }[] = [
   { value: "DIA_FIXO_MES", label: "Dia fixo do mês" },
+  { value: "BASE_VENCIMENTO", label: "Dias antes/depois do vencimento da fatura" },
   { value: "TRES_DIAS_ANTES_VENC", label: "3 dias antes do vencimento da fatura" },
   { value: "MESMA_DATA_CONCESSIONARIA", label: "Mesma data da concessionária" },
 ];
@@ -805,7 +806,7 @@ export function UCForm({
               onChange={(e) => {
                 const v = e.target.value;
                 update("regraVencimento", v);
-                if (v !== "DIA_FIXO_MES") update("valorVencimento", "");
+                if (v !== "DIA_FIXO_MES" && v !== "BASE_VENCIMENTO") update("valorVencimento", "");
               }}
               className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm h-9"
             >
@@ -815,8 +816,32 @@ export function UCForm({
                   {r.label}
                 </option>
               ))}
+              {/* Regra antiga que não está na lista: mostra em vez de sumir —
+                  um select sem a opção exibia "Selecione" e o salvar apagava. */}
+              {form.regraVencimento &&
+                !REGRAS_VENCIMENTO.some((r) => r.value === form.regraVencimento) && (
+                  <option value={form.regraVencimento}>
+                    {form.regraVencimento} (cadastro antigo — sem cálculo automático)
+                  </option>
+                )}
             </select>
           </div>
+          {form.regraVencimento === "BASE_VENCIMENTO" && (
+            <div className="space-y-2">
+              <Label htmlFor="valorVencimento">Dias em relação ao vencimento da fatura *</Label>
+              <Input
+                id="valorVencimento"
+                type="number"
+                min={-30}
+                max={30}
+                step={1}
+                value={form.valorVencimento}
+                onChange={(e) => update("valorVencimento", e.target.value)}
+                placeholder="Ex.: -2 (dois dias antes)"
+                required
+              />
+            </div>
+          )}
           {form.regraVencimento === "DIA_FIXO_MES" && (
             <div className="space-y-2">
               <Label htmlFor="valorVencimento">Dia do mês *</Label>

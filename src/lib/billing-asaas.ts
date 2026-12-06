@@ -306,6 +306,9 @@ export async function emitBillingToAsaas(
         asaasSyncedAt: new Date(),
         status: "ENVIADO_ASAAS",
         installments: null,
+        // Sem data na fatura, o Asaas recebeu hoje+7: grava a MESMA data, senão
+        // o PDF/email mostram "—" e o boleto mostra uma data.
+        ...(billing.dataVencimento ? {} : { dataVencimento: new Date(`${dueDate}T00:00:00.000Z`) }),
       },
     });
     await garantirTokenPublico(billingId);

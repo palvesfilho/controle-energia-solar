@@ -34,24 +34,38 @@ export interface PopulateResult {
 /**
  * Calcula data de vencimento da cobrança com base nas regras da UC.
  *
- * - DIA_FIXO_MES: dia `valorVencimento` do mês SEGUINTE ao de referência da bill.
+ * - DIA_FIXO_MES / DIA_FIXO (nome legado, mesmo significado): dia
+ *   `valorVencimento` do mês SEGUINTE ao de referência da bill. Dia maior que
+ *   o mês (30 em fevereiro) vira o último dia do mês.
+ * - BASE_VENCIMENTO (legado): `bill.vencimento` + `valorVencimento` dias —
+ *   −2 = dois dias ANTES do vencimento da RGE (confirmado pelo Paulo, 06/12/26).
  * - TRES_DIAS_ANTES_VENC: `bill.vencimento` − 3 dias.
  * - MESMA_DATA_CONCESSIONARIA: `bill.vencimento` — a cobrança vence no mesmo
  *   dia do boleto da distribuidora.
+ *
+ * Legados sem significado confirmado (DIA_FIXO_VENCIMENTO, DIA_FIXO_60,
+ * BASE_LEITURA) devolvem null: a data é digitada na janela de emissão.
  */
-function computarVencimento(
+export function computarVencimento(
   regra: string | null,
-  diaFixo: number | null,
+  valor: number | null,
   anoRef: number,
   mesRef: number,
   billVencimento: Date | null,
 ): Date | null {
-  if (regra === "DIA_FIXO_MES") {
-    if (diaFixo == null || diaFixo < 1 || diaFixo > 31) return null;
+  if (regra === "DIA_FIXO_MES" || regra === "DIA_FIXO") {
+    if (valor == null || !Number.isInteger(valor) || valor < 1 || valor > 31) return null;
     // mês seguinte ao de referência
     const ano = mesRef === 12 ? anoRef + 1 : anoRef;
     const mes = mesRef === 12 ? 1 : mesRef + 1;
-    return new Date(ano, mes - 1, diaFixo);
+    const ultimoDia = new Date(Date.UTC(ano, mes, 0)).getUTCDate();
+    return new Date(Date.UTC(ano, mes - 1, Math.min(valor, ultimoDia)));
+  }
+  if (regra === "BASE_VENCIMENTO") {
+    if (!billVencimento || valor == null || !Number.isInteger(valor)) return null;
+    const d = new Date(billVencimento);
+    d.setUTCDate(d.getUTCDate() + valor);
+    return d;
   }
   if (regra === "TRES_DIAS_ANTES_VENC") {
     if (!billVencimento) return null;

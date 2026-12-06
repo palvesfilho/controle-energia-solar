@@ -100,7 +100,9 @@ export default function EditarUCPage() {
           pagadorFaturaEnergia: uc.pagadorFaturaEnergia ?? "GESTORA",
           percentCompensado: percentDbToInput(uc.percentCompensado),
           percentBandeira: percentDbToInput(uc.percentBandeira),
-          regraVencimento: uc.regraVencimento ?? "",
+          // "DIA_FIXO" é o nome antigo de "DIA_FIXO_MES" — salvar já normaliza.
+          regraVencimento:
+            uc.regraVencimento === "DIA_FIXO" ? "DIA_FIXO_MES" : uc.regraVencimento ?? "",
           valorVencimento: uc.valorVencimento?.toString() ?? "",
           statusContrato: uc.statusContrato ?? "Ativo",
           vigenciaCompensacao: uc.vigenciaCompensacao ?? "",
