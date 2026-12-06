@@ -21,6 +21,7 @@
 import { prisma } from "@/lib/prisma";
 import { parseInstallments } from "@/lib/billing-installments";
 import { formatCodigoUc } from "@/lib/uc-codigo";
+import { nomeArquivoCobranca } from "@/lib/nome-arquivo-cobranca";
 import { isOrigemBrasilSolar } from "@/lib/uc-origem";
 import { loadDemonstrativoFaturaData } from "@/lib/demonstrativo-fatura";
 import {
@@ -276,9 +277,14 @@ export function chaveDoDemonstrativo(ctx: {
   return `demonstrativos/${ctx.consumerUnitId}/${ctx.ano}-${mes2}-demonstrativo.pdf`;
 }
 
-/** Nome do arquivo como o cliente o vê ao baixar. */
-export function nomeDoDemonstrativo(ctx: { codigoUc: string; ano: number; mes: number }): string {
-  return `fatura-${ctx.codigoUc}-${ctx.ano}-${String(ctx.mes).padStart(2, "0")}.pdf`;
+/** Nome do arquivo como o cliente o vê ao baixar — ver `nome-arquivo-cobranca.ts`. */
+export function nomeDoDemonstrativo(ctx: {
+  codigoUc: string;
+  clienteNome: string;
+  ano: number;
+  mes: number;
+}): string {
+  return nomeArquivoCobranca(ctx);
 }
 
 /**

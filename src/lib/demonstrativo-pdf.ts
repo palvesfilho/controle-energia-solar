@@ -17,6 +17,7 @@ import { prisma } from "@/lib/prisma";
 import { loadDemonstrativoFaturaData } from "@/lib/demonstrativo-fatura";
 import { DemonstrativoFaturaPdf } from "@/components/billing/demonstrativo-fatura-pdf";
 import { saveBufferToStorage } from "@/lib/file-storage";
+import { nomeArquivoCobranca } from "@/lib/nome-arquivo-cobranca";
 
 export interface DemonstrativoGerado {
   buffer: Buffer;
@@ -40,7 +41,9 @@ export async function gerarESalvarDemonstrativo(
       ano: true,
       mes: true,
       consumerUnitId: true,
-      consumerUnit: { select: { codigoUc: true } },
+      consumerUnit: {
+        select: { codigoUc: true, nome: true, consumer: { select: { name: true } } },
+      },
     },
   });
   if (!billing) throw new Error("Cobrança não encontrada");
@@ -67,6 +70,12 @@ export async function gerarESalvarDemonstrativo(
     buffer,
     url,
     // Nome pensado para a caixa de entrada do cliente, não para o storage.
-    nomeArquivo: `fatura-${billing.consumerUnit.codigoUc}-${billing.ano}-${mes2}.pdf`,
+    // Mesmo nome do download do admin e do link público.
+    nomeArquivo: nomeArquivoCobranca({
+      clienteNome: billing.consumerUnit.consumer?.name ?? billing.consumerUnit.nome,
+      codigoUc: billing.consumerUnit.codigoUc,
+      ano: billing.ano,
+      mes: billing.mes,
+    }),
   };
 }
