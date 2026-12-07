@@ -764,6 +764,10 @@ model ConsumerUnitBilling {
   // cliente). Caminho no R2/storage; emitido junto com a cobrança Asaas.
   demonstrativoUrl         String?   @map("demonstrativo_url")
   demonstrativoGeradoEm    DateTime? @map("demonstrativo_gerado_em")
+  // Data de EMISSÃO travada: gravada no "Realizar cobrança" (criação no Asaas)
+  // e lida por todo PDF gerado depois — visualizar, baixar, email, link. Sem
+  // ela o PDF mostrava a data do dia em que fosse montado.
+  emitidaEm                DateTime? @map("emitida_em")
   // Validação do demonstrativo (FULL_ADMIN_TRIO) — só após validação o
   // botão "Realizar Cobrança" libera. Edição de valores reseta pra null.
   demonstrativoValidadoEm  DateTime? @map("demonstrativo_validado_em")

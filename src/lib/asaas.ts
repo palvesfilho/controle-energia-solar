@@ -73,6 +73,8 @@ export interface AsaasPayment {
   invoiceUrl?: string | null;
   bankSlipUrl?: string | null;
   dueDate: string;
+  /** Dia em que a cobrança nasceu no Asaas, "YYYY-MM-DD". */
+  dateCreated?: string;
   value: number;
   netValue?: number;
   billingType: string;

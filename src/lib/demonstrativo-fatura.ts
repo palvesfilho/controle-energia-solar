@@ -190,6 +190,7 @@ export async function loadDemonstrativoFaturaData(
 
   const uc = billing.consumerUnit;
   const consumer = uc.consumer;
+  let emitidaEm: Date | null = billing.emitidaEm;
 
   // Fatura RGE do mês
   const billMes = await prisma.consumerBill.findFirst({
@@ -340,8 +341,15 @@ export async function loadDemonstrativoFaturaData(
           assocPixPng = `data:image/png;base64,${pix.encodedImage}`;
           assocPixPayload = pix.payload ?? null;
         }
-        // Pra confirmar status / fallback do payment se precisar
-        await getPayment(billing.asaasChargeId).catch(() => null);
+        // Cobrança emitida ANTES de existir `emitidaEm` (07/12/2026): a data de
+        // criação no Asaas é a emissão real. Grava uma vez e trava.
+        const pagamento = await getPayment(billing.asaasChargeId).catch(() => null);
+        if (!emitidaEm && pagamento?.dateCreated) {
+          emitidaEm = new Date(`${pagamento.dateCreated.slice(0, 10)}T12:00:00.000Z`);
+          await prisma.consumerUnitBilling
+            .updateMany({ where: { id: billing.id, emitidaEm: null }, data: { emitidaEm } })
+            .catch(() => null);
+        }
       } catch {
         // Asaas indisponível
       }
@@ -414,7 +422,14 @@ export async function loadDemonstrativoFaturaData(
     },
     fatura: {
       mesReferencia: mesLabel,
-      emissao: fmtDateBR(new Date()),
+      // 🔒 Data TRAVADA no "Realizar cobrança". Só a pré-visualização de
+      // cobrança ainda não emitida mostra o dia de hoje.
+      // Fuso de Brasília explícito: o servidor roda em UTC, e uma emissão às 22h
+      // sairia com o dia seguinte. (Não vale para o vencimento, gravado como
+      // meia-noite UTC — por isso não mexi no `fmtDateBR`.)
+      emissao: (emitidaEm ?? new Date()).toLocaleDateString("pt-BR", {
+        timeZone: "America/Sao_Paulo",
+      }),
       bandeira: billMes?.bandeiraTarifaria ?? "Verde",
       descontoTotalPercentual: Math.round(descontoPct),
     },
