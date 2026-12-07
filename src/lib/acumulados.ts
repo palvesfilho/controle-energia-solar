@@ -6,10 +6,12 @@
  * Usado pelo demonstrativo de cobrança (cards "Economia Total Acumulada" e
  * "Crédito Total Acumulado") e por qualquer outro relatório histórico.
  *
- * 🔀 **Economia em R$ tem DUAS fontes** (19/11/2026, decisão do Paulo):
- *  - meses ANTES de dez/2026 → `EconomiaHistoricaLumi` (o que o cliente viu no
+ * 🔀 **Economia em R$ tem DUAS fontes** (decisão do Paulo):
+ *  - meses ANTES de nov/2026 → `EconomiaHistoricaLumi` (o que o cliente viu no
  *    Lumi, sistema usado antes da migração);
- *  - meses a partir de dez/2026 → `ConsumerUnitBilling.valorEconomia`.
+ *  - meses a partir de nov/2026 → `ConsumerUnitBilling.valorEconomia`.
+ *    (19/11 o corte era dez/26; 07/12 passou para nov/26 — o nov/26 do Lumi
+ *    veio só de 20 UCs e as cobranças de nov/26 já são emitidas aqui.)
  * Só vale para UC que tem histórico do Lumi. UC sem nenhuma linha do Lumi
  * continua somando as cobranças do sistema em todos os meses — senão quem
  * nunca passou pelo Lumi ficaria com acumulado zerado.
@@ -41,7 +43,7 @@ export interface AcumuladoResultado {
 const codigoMes = (ano: number, mes: number) => ano * 100 + mes;
 
 /** Primeiro mês em que a economia vem do sistema e não mais do Lumi. */
-export const CORTE_LUMI = { ano: 2026, mes: 12 } as const;
+export const CORTE_LUMI = { ano: 2026, mes: 11 } as const;
 const CORTE_LUMI_CODIGO = codigoMes(CORTE_LUMI.ano, CORTE_LUMI.mes);
 
 /**
