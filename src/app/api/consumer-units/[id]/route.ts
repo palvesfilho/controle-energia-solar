@@ -9,6 +9,7 @@ import {
   propagarCodigosDaConsumerUnit,
 } from "@/lib/codigo-uc-propagacao";
 import { avaliarExclusaoUc } from "@/lib/consumer-unit-exclusao";
+import { computarVencimento } from "@/lib/billing-populate";
 
 export async function GET(
   _req: NextRequest,
@@ -134,7 +135,54 @@ export async function PUT(
     ];
   }
 
+  // Regra de vencimento mudou → recalcula as cobranças ainda NÃO emitidas.
+  // Sem isto a data só era calculada quando a fatura era (re)processada, e a
+  // janela de emissão abria em branco logo após o operador trocar a regra
+  // (caso Mayana, 07/12/2026). Emitidas e datas digitadas à mão ficam como estão.
+  const depois = await prisma.consumerUnit.findUnique({
+    where: { id },
+    select: { regraVencimento: true, valorVencimento: true },
+  });
+  if (
+    depois &&
+    (depois.regraVencimento !== existing.regraVencimento ||
+      depois.valorVencimento !== existing.valorVencimento)
+  ) {
+    try {
+      const n = await recalcularVencimentosPendentes(id);
+      if (n > 0) avisos.push(`Vencimento recalculado em ${n} cobrança(s) ainda não emitida(s).`);
+    } catch (e) {
+      console.error("[PUT /consumer-units] recálculo de vencimento falhou:", e);
+      avisos.push("A UC foi salva, mas o vencimento das cobranças pendentes não foi recalculado.");
+    }
+  }
+
   return NextResponse.json({ success: true, avisos });
+}
+
+async function recalcularVencimentosPendentes(consumerUnitId: string): Promise<number> {
+  const uc = await prisma.consumerUnit.findUnique({
+    where: { id: consumerUnitId },
+    select: { regraVencimento: true, valorVencimento: true },
+  });
+  if (!uc) return 0;
+  const pendentes = await prisma.consumerUnitBilling.findMany({
+    where: { consumerUnitId, asaasChargeId: null, status: "PENDENTE", dataVencimentoManual: false },
+    select: { id: true, ano: true, mes: true, dataVencimento: true },
+  });
+  let alteradas = 0;
+  for (const b of pendentes) {
+    const fatura = await prisma.consumerBill.findFirst({
+      where: { consumerUnitId, anoReferencia: b.ano, mesReferencia: b.mes },
+      orderBy: { createdAt: "desc" },
+      select: { vencimento: true },
+    });
+    const nova = computarVencimento(uc.regraVencimento, uc.valorVencimento, b.ano, b.mes, fatura?.vencimento ?? null);
+    if ((nova?.getTime() ?? null) === (b.dataVencimento?.getTime() ?? null)) continue;
+    await prisma.consumerUnitBilling.update({ where: { id: b.id }, data: { dataVencimento: nova } });
+    alteradas++;
+  }
+  return alteradas;
 }
 
 // Exclusão permanente da UC. Recusa (409) enquanto existir histórico
