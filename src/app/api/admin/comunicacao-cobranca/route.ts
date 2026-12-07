@@ -36,7 +36,7 @@ import {
   normalizarTelefoneBR,
   travaContatoAtiva,
 } from "@/lib/uc-trava-contato";
-import { modoNotificacao } from "@/lib/notificar-cobranca";
+import { modoNotificacao, modoDoCanal } from "@/lib/notificar-cobranca";
 import { emailSuporte, nomeRemetente } from "@/lib/identidade-remetente";
 
 function autorizado(role: string | undefined): boolean {
@@ -79,6 +79,8 @@ export async function GET() {
 
   return NextResponse.json({
     modo: modoNotificacao(),
+    modoEmail: modoDoCanal("email"),
+    modoWhatsapp: modoDoCanal("whatsapp"),
     travaContato: travaContatoAtiva(),
     identidade: { nome: nomeRemetente(), suporte: emailSuporte() },
     email: {

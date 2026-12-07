@@ -52,9 +52,37 @@ export function modoNotificacao(): ModoNotificacao {
   return "simulacao";
 }
 
+export type CanalNotificacao = "email" | "whatsapp";
+
+function lerModo(v: string | undefined): ModoNotificacao | null {
+  const s = (v ?? "").trim().toLowerCase();
+  if (s === "real" || s === "simulacao" || s === "off") return s;
+  return null;
+}
+
+/**
+ * Modo de UM canal. `NOTIFICACAO_EMAIL_MODO` / `NOTIFICACAO_WHATSAPP_MODO`
+ * sobrepõem o geral `NOTIFICACAO_COBRANCA_MODO`; vazios, vale o geral.
+ *
+ * 🔑 Existe porque em 06/12/2026 o Paulo decidiu começar SÓ pelo email: o chip
+ * da Uazapi não está pareado, e ligar o geral em `real` ligaria o WhatsApp
+ * junto. Produção fica: EMAIL=real, WHATSAPP=off.
+ */
+export function modoDoCanal(canal: CanalNotificacao): ModoNotificacao {
+  const especifico =
+    canal === "email"
+      ? lerModo(process.env.NOTIFICACAO_EMAIL_MODO)
+      : lerModo(process.env.NOTIFICACAO_WHATSAPP_MODO);
+  return especifico ?? modoNotificacao();
+}
+
 /** A notificação própria está ligada? Se sim, o Asaas NÃO deve notificar também. */
 export function notificacaoPropriaAtiva(): boolean {
-  return modoNotificacao() !== "off";
+  return (
+    modoNotificacao() !== "off" ||
+    modoDoCanal("email") !== "off" ||
+    modoDoCanal("whatsapp") !== "off"
+  );
 }
 
 /**
@@ -106,6 +134,12 @@ export interface NotificarOpcoes {
   pdf?: { buffer: Buffer; nomeArquivo: string };
   /** Força o envio real mesmo em `simulacao` (usado pelo botão de teste). */
   forcarReal?: boolean;
+  /**
+   * Canais a usar. Padrão: os dois. O comando de envio em lote
+   * (`scripts/enviar-emails-cobranca.ts`) passa `["email"]` — o `forcarReal`
+   * dele nunca pode acordar o WhatsApp.
+   */
+  canais?: CanalNotificacao[];
 }
 
 const desligado = (): ResultadoCanal => ({
@@ -149,7 +183,18 @@ export async function notificarCobranca(
   billingId: string,
   opcoes: NotificarOpcoes = {},
 ): Promise<ResultadoNotificacao> {
-  const modo = opcoes.forcarReal ? "real" : modoNotificacao();
+  const canais = opcoes.canais ?? ["email", "whatsapp"];
+  const modoDe = (c: CanalNotificacao): ModoNotificacao =>
+    !canais.includes(c) ? "off" : opcoes.forcarReal ? "real" : modoDoCanal(c);
+  const modoEmail = modoDe("email");
+  const modoWhatsapp = modoDe("whatsapp");
+  // Resumo para quem lê o resultado: "real" se algum canal envia de verdade.
+  const modo: ModoNotificacao =
+    modoEmail === "real" || modoWhatsapp === "real"
+      ? "real"
+      : modoEmail === "simulacao" || modoWhatsapp === "simulacao"
+        ? "simulacao"
+        : "off";
   if (modo === "off") {
     return { billingId, modo, email: desligado(), whatsapp: desligado() };
   }
@@ -191,7 +236,9 @@ export async function notificarCobranca(
   // 🧪 Pagador na exceção de teste: quem manda o email é o Asaas.
   const docPagador =
     uc.consumer?.cpfCnpj || uc.consumer?.document || uc.cpfCnpj || null;
-  const email = asaasNotificaDocumento(docPagador)
+  const email = modoEmail === "off"
+    ? desligado()
+    : asaasNotificaDocumento(docPagador)
     ? {
         status: "desligado" as const,
         destino: null,
@@ -202,7 +249,7 @@ export async function notificarCobranca(
         billingId,
         dados,
         contato,
-        modo,
+        modoEmail,
         opcoes,
         textos.FATURA,
         encargos,
@@ -210,9 +257,12 @@ export async function notificarCobranca(
         // de cobrança. Ver lib/cobranca-botao.ts.
         await resolverBotaoEmail(await getBotaoEmail(), billing, dados.linkPagamento),
       );
-  const whatsapp = await notificarPorWhatsapp(billingId, dados, contato, modo, textos.FATURA, encargos);
+  const whatsapp =
+    modoWhatsapp === "off"
+      ? desligado()
+      : await notificarPorWhatsapp(billingId, dados, contato, modoWhatsapp, textos.FATURA, encargos);
 
-  if (modo === "simulacao") {
+  if (modoEmail === "simulacao" || modoWhatsapp === "simulacao") {
     console.log(
       `[notificar-cobranca][SIMULAÇÃO] billing=${billingId} uc=${uc.codigoUc} ` +
         `email→${email.destino ?? "—"} (${email.status}) ` +
