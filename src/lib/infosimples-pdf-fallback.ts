@@ -183,6 +183,38 @@ function valorTotalLooksBroken(billData: BillData): boolean {
   return total == null || total === 0;
 }
 
+/**
+ * Tarifa Branca: o consumo MEDIDO já soma os 3 postos (lido do medidor do OCR,
+ * que vem limpo), mas o FATURADO TE/TUSD e as tarifas vêm das linhas de
+ * consumo, que o OCR embaralha nessas faturas — e mesmo legíveis só davam o
+ * posto de PONTA (CAUZZO JÚLIO DE CASTILHOS set/26: 27 de 450 kWh). Faturado
+ * bem abaixo do medido é a assinatura; quem consolida os postos é o PDF
+ * (`consolidarConsumoPostos`, média ponderada da tarifa).
+ */
+const POSTOS_FIELDS = [
+  "consumoTeKwh", "consumoTeValor", "consumoTusdKwh", "consumoTusdValor",
+  "tarifaTE", "tarifaTUSD", "tarifaTeComTributos", "tarifaTusdComTributos",
+] as const;
+
+export function faturadoPorPostoLooksBroken(billData: BillData): boolean {
+  const consumo = num(billData.consumoKwh);
+  const faturado = num(billData.consumoTusdKwh) ?? num(billData.consumoTeKwh);
+  return (
+    consumo != null && consumo > 0 && billData.leituraAnterior == null &&
+    (faturado == null || faturado < consumo * 0.6)
+  );
+}
+
+/** O PDF só substitui se o faturado dele fechar com o medido (±5%). */
+function pdfFaturadoFechaComMedido(parsed: BillData, consumo: number): boolean {
+  const te = num(parsed.consumoTeKwh);
+  const tusd = num(parsed.consumoTusdKwh);
+  return (
+    te != null && tusd != null &&
+    Math.abs(te - consumo) <= consumo * 0.05 && Math.abs(tusd - consumo) <= consumo * 0.05
+  );
+}
+
 /** Consumo ou valor total incoerentes — dispara a leitura do PDF. */
 export function consumoBlockLooksBroken(billData: BillData): boolean {
   return consumoLooksBroken(billData) || valorTotalLooksBroken(billData);
@@ -269,6 +301,7 @@ export async function enrichBillFromPdfFallback(
   // tocados pelo reparse, nem para "consertar".
   const tarifasManuais = billData.tarifasManuaisEm != null;
   const tarifaBroken = !tarifasManuais && tarifaLooksBroken(billData);
+  const postosBroken = faturadoPorPostoLooksBroken(billData);
   const nothing: FallbackResult = {
     enriched: billData,
     usedFallback: false,
@@ -279,7 +312,7 @@ export async function enrichBillFromPdfFallback(
   // ⚠️ `tarifaBroken` PRECISA estar nesta porta. Há faturas com medidor, crédito
   // e consumo sãos e só a tarifa podre — sem ele, a função saía aqui e a tarifa
   // ficava corrompida para sempre.
-  if (!meterBroken && !creditBroken && !consumoBroken && !tarifaBroken) {
+  if (!meterBroken && !creditBroken && !consumoBroken && !tarifaBroken && !postosBroken) {
     return nothing;
   }
   if (!pdfUrl) return { ...nothing, reason: "sem PDF salvo" };
@@ -401,6 +434,23 @@ export async function enrichBillFromPdfFallback(
       } else if (atual == null && pdfTemTarifaSa(parsedBill, field)) {
         fill(field);
       }
+    }
+  }
+
+  // Bloco 5 — Tarifa Branca: faturado TE/TUSD e tarifas consolidados no PDF.
+  // Tarifa digitada à mão continua valendo (os 4 campos de tarifa ficam).
+  if (postosBroken) {
+    const consumo = num(billData.consumoKwh)!;
+    if (pdfFaturadoFechaComMedido(parsedBill, consumo)) {
+      for (const field of POSTOS_FIELDS) {
+        if (tarifasManuais && field.startsWith("tarifa")) continue;
+        replace(field);
+      }
+    } else {
+      avisos.push(
+        "fatura com vários postos (Tarifa Branca) e o PDF não trouxe o consumo " +
+          "faturado TE/TUSD fechando com o medido — tarifa pode estar só do posto de ponta",
+      );
     }
   }
 

@@ -23,6 +23,12 @@ import {
   type GrupoABillFields,
 } from "./fatura-pdf-parser-grupo-a";
 import { ehNovaPalma, parseNovaPalma } from "./fatura-pdf-parser-nova-palma";
+import {
+  consolidarConsumoPostos,
+  consumoPostosDoPdf,
+  saldoPostosDoTexto,
+  somarConsumoPostos,
+} from "./postos-tarifarios";
 import { dateOnlyUTC, parseDateOnlyBR } from "./date-only";
 
 interface TextItem {
@@ -832,6 +838,16 @@ export async function parseFaturaPdf(buffer: Uint8Array): Promise<ParsedFaturaPd
       if (m) participacaoGeracaoPct = parseNumBR(m[1]);
     }
   }
+  // Tarifa Branca: o saldo vem por posto e a linha "Saldo em Energia" só traz
+  // o de PONTA (quase sempre 0) — o grosso fica no "Fora Ponta" da linha ao
+  // lado (ou ATÉ 5 LINHAS ACIMA, colado em "Informações dos débitos mais
+  // antigos"). Soma os postos. Ver lib/postos-tarifarios.ts.
+  const iSaldo = lines.findIndex((l) => normDesc(l).includes("saldo em energia"));
+  const saldoPostos =
+    iSaldo >= 0
+      ? saldoPostosDoTexto(lines.slice(Math.max(0, iSaldo - 6), iSaldo + 4).join(" "))
+      : null;
+  if (saldoPostos) saldoInstalacaoKwh = saldoPostos.totalKwh;
 
   // === Histórico de consumo (13 meses) ===
   // Linha típica: "MAR 26 lllllllll 3457 28"
@@ -1049,6 +1065,31 @@ export async function parseFaturaPdf(buffer: Uint8Array): Promise<ParsedFaturaPd
   );
   if (ativasMedidor && ativasMedidor.length > 1) {
     consumoKwh = ativasMedidor.reduce((s, l) => s + (l.consumo ?? 0), 0);
+  }
+  // Tarifa Branca (Grupo B, 3 postos): mesma armadilha, sem o leitor do Grupo A.
+  // O par de leituras de UM posto não explica o total — fica nulo, como na
+  // injeção de dois postos acima. Ver lib/postos-tarifarios.ts.
+  if (!grupoA) {
+    const consumoPostos = somarConsumoPostos(consumoPostosDoPdf(lines));
+    if (consumoPostos != null) {
+      consumoKwh = consumoPostos;
+      leituraAnterior = null;
+      leituraAtual = null;
+    }
+    // Consumo faturado e tarifa: o laço acima parava na linha de PONTA da TUSD
+    // e nem via o TE ("Cons Ponta - TE" não começa com "consumo"). A tarifa
+    // ficava 1,24 (só TUSD de ponta). Soma kWh/R$ e tira a MÉDIA PONDERADA.
+    const postos = consolidarConsumoPostos(linhasConsumo);
+    if (postos) {
+      consumoTeKwh = postos.te.kwh;
+      consumoTeValor = postos.te.valor;
+      tarifaTE = postos.te.tarifa;
+      tarifaTeComTributos = postos.te.tarifaComTributos;
+      consumoTusdKwh = postos.tusd.kwh;
+      consumoTusdValor = postos.tusd.valor;
+      tarifaTUSD = postos.tusd.tarifa;
+      tarifaTusdComTributos = postos.tusd.tarifaComTributos;
+    }
   }
 
   // `saldoCreditos` lia "Saldo em Energia da Instalação: Ponta ..." e ficava com

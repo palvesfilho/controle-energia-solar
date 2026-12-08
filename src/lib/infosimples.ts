@@ -12,6 +12,7 @@
 
 import { EMPTY_GRUPO_A_BILL_FIELDS } from "./fatura-pdf-parser-grupo-a";
 import { parseDateOnlyBR, parseDateOnlyISO } from "./date-only";
+import { postoDoRotulo, saldoPostosDoTexto, somarConsumoPostos } from "./postos-tarifarios";
 
 const INFOSIMPLES_BASE_URL = "https://api.infosimples.com/api/v2/consultas/contas/cpfl/download-ocr";
 
@@ -71,6 +72,7 @@ export interface InfosimplesOcrItem {
       consumo_kwh?: string;
       constante_medidor?: string;
       grandeza?: string;
+      postos_horarios?: string; // "ponta" | "intermediário" | "fora ponta" | "único"
     }>;
   };
   tributos?: Array<{
@@ -329,13 +331,28 @@ export function parseBillData(data: InfosimplesBillData) {
   const leituras = ocr?.leituras;
 
   // Consumo: preferir medidor, fallback para primeiro item "Consumo"
+  // Tarifa Branca: o medidor vem com UMA linha de energia ativa por posto
+  // (ponta / intermediário / fora ponta) e o consumo é a SOMA. Pegar só a
+  // primeira dava o de ponta (CAUZZO JÚLIO DE CASTILHOS set/26: 27 de 450 kWh).
+  // O par de leituras de um posto não explica o total: fica nulo.
+  // Ver lib/postos-tarifarios.ts.
+  const consumoPostos = somarConsumoPostos(
+    medidores.flatMap((m) => {
+      const g = normDesc(m?.grandeza);
+      if (!g.includes("ativa") || g.includes("inj") || g.includes("reativ")) return [];
+      const posto = postoDoRotulo(m?.postos_horarios);
+      const kwh = parseNum(m?.consumo_kwh);
+      return posto && kwh != null ? [{ posto, consumoKwh: kwh }] : [];
+    }),
+  );
   const consumoKwh =
-    parseNum(medidor?.consumo_kwh)
+    consumoPostos
+    ?? parseNum(medidor?.consumo_kwh)
     ?? parseConsumoFromItems(consumoItems);
 
   // Leituras
-  const leituraAnterior = parseNum(medidor?.leitura_anterior);
-  const leituraAtual = parseNum(medidor?.leitura_atual);
+  const leituraAnterior = consumoPostos != null ? null : parseNum(medidor?.leitura_anterior);
+  const leituraAtual = consumoPostos != null ? null : parseNum(medidor?.leitura_atual);
   const diasFaturamento = parseIntSafe(leituras?.dias_leitura);
   const proximaLeitura = parseDate(leituras?.proxima_leitura_data);
   // Datas do ciclo de leitura — janela real da fatura, não coincide com mês calendário.
@@ -1002,6 +1019,9 @@ function parseBandeiraValores(items: InfosimplesOcrConsumoItem[]): BandeiraValor
  *  o caminho Infosimples tinha ficado para trás. */
 function parseSaldoCreditos(aviso: string | undefined): number | null {
   if (!aviso) return null;
+  // Tarifa Branca / Grupo A: saldo por posto — soma (ver lib/postos-tarifarios.ts).
+  const porPosto = saldoPostosDoTexto(aviso);
+  if (porPosto) return porPosto.totalKwh;
   const m = aviso.match(/saldo em energia[^0-9]*([\d.]+(?:,\d+)?)\s*kwh?/i);
   if (!m) return null;
   return parseNum(m[1]);
