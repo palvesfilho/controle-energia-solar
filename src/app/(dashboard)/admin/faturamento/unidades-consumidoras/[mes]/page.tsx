@@ -131,6 +131,32 @@ const STATUS_LABEL: Record<string, string> = {
   CANCELADO: "Cancelado",
 };
 
+/** YYYY-MM-DD de hoje no fuso de São Paulo. */
+function hojeSpYmd(): string {
+  return new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+}
+
+/**
+ * Cobrança EM ATRASO — regra única do filtro de status, do selo da linha e do
+ * KPI "Cobranças vencidas".
+ * 🔑 Não dá para confiar só em `status === "ATRASADO"`: ele depende do webhook
+ * PAYMENT_OVERDUE do Asaas, que já ficou pausado (02/12) e deixou cobrança
+ * vencida como "Enviado ao Asaas". Então também conta: cobrança EMITIDA
+ * (asaasChargeId), não paga/cancelada, com vencimento ANTES de hoje (no dia do
+ * vencimento ainda não está atrasada — mesma regra do Asaas). Cobrança nunca
+ * emitida não está "em atraso": o cliente nem recebeu o boleto.
+ */
+function emAtraso(r: Row, hoje = hojeSpYmd()): boolean {
+  if (r.status === "PAGO" || r.status === "CANCELADO") return false;
+  if (r.status === "ATRASADO") return true;
+  const venc = r.billing?.dataVencimento?.slice(0, 10);
+  return !!r.billing?.asaasChargeId && !!venc && venc < hoje;
+}
+
+function statusExibido(r: Row): string {
+  return emAtraso(r) ? "ATRASADO" : r.status;
+}
+
 /**
  * Filtro da coluna Ações: o que a linha permite fazer agora. Espelha a mesma
  * ordem de decisão da célula (travas primeiro, depois cobrança/fatura) — se a
@@ -162,7 +188,10 @@ const FACETAS: Faceta<Row>[] = [
   {
     chave: "status",
     label: "Status",
-    valor: (r) => STATUS_LABEL[r.status] ?? r.status,
+    valor: (r) => {
+      const s = statusExibido(r);
+      return s === "ATRASADO" ? "Em atraso" : (STATUS_LABEL[s] ?? s);
+    },
   },
   {
     chave: "situacao",
@@ -730,8 +759,7 @@ export default function FaturamentoUCMesPage() {
   // é o que impede a leitura errada no sentido contrário.
   const filtroAtivo = filtro.ativos > 0;
 
-  const hoje = new Date();
-  hoje.setHours(0, 0, 0, 0);
+  const hojeYmd = hojeSpYmd();
   // Os KPIs somam sobre `filtered`, NÃO sobre `rows`: o número em cima da tela
   // tem que descrever a lista que está embaixo dela. Somando o mês inteiro, o
   // operador filtrava por um cliente e continuava lendo o faturamento geral
@@ -741,13 +769,7 @@ export default function FaturamentoUCMesPage() {
       const valor = r.billing?.valorCobranca ?? 0;
       if (r.billing && r.status !== "CANCELADO") acc.faturamento += valor;
       if (r.status === "PAGO") acc.recebido += valor;
-      const venc = r.billing?.dataVencimento ? new Date(r.billing.dataVencimento) : null;
-      const vencido =
-        venc !== null &&
-        venc < hoje &&
-        r.status !== "PAGO" &&
-        r.status !== "CANCELADO";
-      if (vencido) {
+      if (emAtraso(r, hojeYmd)) {
         acc.vencidasCount += 1;
         acc.inadimplencia += valor;
       }
@@ -1155,7 +1177,7 @@ export default function FaturamentoUCMesPage() {
                 </thead>
                 <tbody>
                   {filtered.map((r) => {
-                    const st = STATUS_LABELS[r.status] ?? STATUS_LABELS.PENDENTE;
+                    const st = STATUS_LABELS[statusExibido(r)] ?? STATUS_LABELS.PENDENTE;
                     // 🔒 Trava de faturamento. Cobrança já emitida fica de fora:
                     // travar retroativamente esconderia o "Cancelar Cobrança" de
                     // uma cobrança viva no Asaas — a trava impede COMEÇAR a
