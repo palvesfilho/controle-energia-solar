@@ -63,15 +63,33 @@ function mesPadrao() {
   return { ano: d.getFullYear(), mes: d.getMonth() + 1 };
 }
 
+/** Número gravado → texto do campo ("1234,5"). */
+const txtNum = (n: number | null | undefined) =>
+  n == null || !Number.isFinite(n) || n === 0 ? "" : String(n).replace(".", ",");
+
+/** Fatura manual já gravada, para abrir o formulário preenchido. */
+export interface EdicaoLancamento {
+  billId: string;
+  dados: LancamentoManualInput;
+}
+
 export function LancarFaturaManualDialog({
   consumerUnitId,
   bloqueio,
   onSalvo,
+  edicao,
 }: {
   consumerUnitId: string;
   /** Texto = UC não pode usar o lançamento manual (Grupo A, Brasil Solar…). */
   bloqueio: string | null;
   onSalvo: () => void;
+  /**
+   * Presente = EDITAR uma fatura lançada à mão (o botão vira "Editar"). Dá
+   * para trocar até o mês de referência: o servidor desfaz a cobrança e o
+   * repasse do mês errado e recria no certo (só se nada foi emitido/pago).
+   * A foto passa a ser opcional — sem nova foto, fica a que já está.
+   */
+  edicao?: EdicaoLancamento;
 }) {
   const [aberto, setAberto] = useState(false);
   const [salvando, setSalvando] = useState(false);
@@ -122,12 +140,43 @@ export function LancarFaturaManualDialog({
   const fecha = Math.abs(soma.diferenca) <= TOLERANCIA_SOMA;
 
   const obrigatoriosOk =
-    !!foto &&
+    (!!foto || !!edicao) &&
     !!vencimento &&
     (["valorTotal", "consumoKwh", "consumoTeValor", "consumoTusdValor",
       "injetadaOucKwh", "injetadaOucTeValor", "injetadaOucTusdValor"] as CampoNum[])
       .every((c) => n(c) != null);
   const podeSalvar = obrigatoriosOk && (fecha || aceitarDiferenca) && !salvando;
+
+  const abrir = () => {
+    if (edicao) {
+      const d = edicao.dados;
+      setAno(d.ano);
+      setMes(d.mes);
+      setVencimento(d.vencimento);
+      setBandeira(d.bandeira);
+      setGeracaoPropria(
+        !!(d.injetadaPropriaKwh || d.injetadaPropriaTeValor || d.injetadaPropriaTusdValor),
+      );
+      setAceitarDiferenca(false);
+      setFoto(null);
+      const campos: CampoNum[] = [
+        "valorTotal", "consumoKwh", "consumoTeValor", "consumoTusdValor",
+        "bandeiraValor", "bandeiraCreditoValor",
+        "injetadaOucKwh", "injetadaOucTeValor", "injetadaOucTusdValor",
+        "injetadaPropriaKwh", "injetadaPropriaTeValor", "injetadaPropriaTusdValor",
+        "ajusteSaldoCredito", "devolPagamentoIndevido", "iluminacaoPublicaCip",
+        "outrosAcrescimos", "outrosCreditos", "saldoCreditosKwh",
+      ];
+      const t: Partial<Record<CampoNum, string>> = {};
+      for (const c of campos) t[c] = txtNum(d[c] as number | null | undefined);
+      // Obrigatório gravado como 0 tem de aparecer "0", não vazio.
+      for (const c of ["injetadaOucKwh", "injetadaOucTeValor", "injetadaOucTusdValor"] as CampoNum[]) {
+        if (!t[c]) t[c] = "0";
+      }
+      setTxt(t);
+    }
+    setAberto(true);
+  };
 
   const limpar = () => {
     const p = mesPadrao();
@@ -142,11 +191,12 @@ export function LancarFaturaManualDialog({
   };
 
   const salvar = async () => {
-    if (!foto) return;
+    if (!foto && !edicao) return;
     setSalvando(true);
     try {
       const fd = new FormData();
-      fd.append("foto", foto);
+      if (foto) fd.append("foto", foto);
+      if (edicao) fd.append("billIdEditando", edicao.billId);
       fd.append("dados", JSON.stringify(dados));
       const res = await fetch(`/api/consumer-units/${consumerUnitId}/bills/lancamento-manual`, {
         method: "POST",
@@ -158,8 +208,9 @@ export function LancarFaturaManualDialog({
         return;
       }
       toast.success(
-        `Fatura ${String(mes).padStart(2, "0")}/${ano} ${j.substituiu ? "relançada" : "lançada"}. ` +
-          "A cobrança fica travada até alguém conferir na lista do mês.",
+        `Fatura ${String(mes).padStart(2, "0")}/${ano} ${
+          j.mesAnterior ? `movida de ${j.mesAnterior}` : j.substituiu ? "atualizada" : "lançada"
+        }. A cobrança fica travada até alguém conferir na lista do mês.`,
       );
       setAberto(false);
       limpar();
@@ -194,21 +245,34 @@ export function LancarFaturaManualDialog({
 
   return (
     <>
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={!!bloqueio}
-        title={bloqueio ?? "Digitar a fatura a partir da foto que o cliente mandou"}
-        onClick={() => setAberto(true)}
-      >
-        <PenLine className="h-4 w-4 mr-1" />
-        Lançar fatura manualmente
-      </Button>
+      {edicao ? (
+        <button
+          type="button"
+          onClick={abrir}
+          title="Corrigir a fatura lançada à mão (valores, vencimento ou mês de referência)"
+          className="text-blue-600 hover:underline text-xs"
+        >
+          Editar
+        </button>
+      ) : (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={!!bloqueio}
+          title={bloqueio ?? "Digitar a fatura a partir da foto que o cliente mandou"}
+          onClick={abrir}
+        >
+          <PenLine className="h-4 w-4 mr-1" />
+          Lançar fatura manualmente
+        </Button>
+      )}
 
       <Dialog open={aberto} onOpenChange={(o) => !salvando && setAberto(o)}>
         <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Lançar fatura manualmente (a partir da foto)</DialogTitle>
+            <DialogTitle>
+              {edicao ? "Editar fatura lançada à mão" : "Lançar fatura manualmente (a partir da foto)"}
+            </DialogTitle>
             <DialogDescription>
               Digite os valores exatamente como aparecem na fatura, todos positivos — o sistema
               sabe quais são créditos. A cobrança fica travada até alguém conferir com a foto.
@@ -217,7 +281,11 @@ export function LancarFaturaManualDialog({
 
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             <div className="col-span-full space-y-1">
-              <Label htmlFor="lm-foto" className="text-xs">Foto da fatura (JPG, PNG ou PDF) *</Label>
+              <Label htmlFor="lm-foto" className="text-xs">
+                {edicao
+                  ? "Nova foto (opcional — sem ela, fica a foto já anexada)"
+                  : "Foto da fatura (JPG, PNG ou PDF) *"}
+              </Label>
               <Input
                 id="lm-foto"
                 type="file"

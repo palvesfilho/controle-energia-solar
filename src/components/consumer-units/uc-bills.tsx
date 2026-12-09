@@ -13,7 +13,11 @@ import {
 } from "@/components/ui/table";
 import { FileText } from "lucide-react";
 import { UploadFaturasButton } from "@/components/billing/upload-faturas-button";
-import { LancarFaturaManualDialog } from "@/components/consumer-units/lancar-fatura-manual-dialog";
+import {
+  LancarFaturaManualDialog,
+  type EdicaoLancamento,
+} from "@/components/consumer-units/lancar-fatura-manual-dialog";
+import { toast } from "sonner";
 import { formatCodigoUc } from "@/lib/uc-codigo";
 
 interface Bill {
@@ -31,7 +35,84 @@ interface Bill {
   vencimento: string | null;
   contaPaga: boolean;
   pdfUrl: string | null;
+  /** Na fatura lançada à mão guarda `{ lancamentoManual: dados }`. */
+  rawJson: string | null;
   plant: { id: string; name: string } | null;
+}
+
+/** Dados digitados de uma fatura lançada à mão, para reabrir o formulário. */
+function edicaoDe(bill: Bill): EdicaoLancamento | null {
+  if (bill.fonteConsulta !== "LANCAMENTO_MANUAL" || !bill.rawJson) return null;
+  try {
+    const raw = JSON.parse(bill.rawJson) as { lancamentoManual?: EdicaoLancamento["dados"] };
+    return raw.lancamentoManual ? { billId: bill.id, dados: raw.lancamentoManual } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Ações da fatura lançada à mão: Editar (reabre o formulário, inclusive para
+ * trocar o mês) e Excluir (clique duplo de confirmação, sem pop-up do navegador).
+ */
+function AcoesLancamentoManual({
+  consumerUnitId,
+  bill,
+  onMudou,
+}: {
+  consumerUnitId: string;
+  bill: Bill;
+  onMudou: () => void;
+}) {
+  const [confirmando, setConfirmando] = useState(false);
+  const [excluindo, setExcluindo] = useState(false);
+  const edicao = edicaoDe(bill);
+  if (!edicao) return null;
+  const excluir = async () => {
+    if (!confirmando) {
+      setConfirmando(true);
+      setTimeout(() => setConfirmando(false), 5000);
+      return;
+    }
+    setExcluindo(true);
+    try {
+      const res = await fetch(
+        `/api/consumer-units/${consumerUnitId}/bills/lancamento-manual?billId=${bill.id}`,
+        { method: "DELETE" },
+      );
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(j.error ?? "Não foi possível excluir a fatura");
+        return;
+      }
+      toast.success("Fatura lançada à mão excluída (com a cobrança pendente do mês).");
+      onMudou();
+    } finally {
+      setExcluindo(false);
+      setConfirmando(false);
+    }
+  };
+  return (
+    <span className="ml-2 inline-flex items-center gap-2">
+      <LancarFaturaManualDialog
+        consumerUnitId={consumerUnitId}
+        bloqueio={null}
+        edicao={edicao}
+        onSalvo={onMudou}
+      />
+      <button
+        type="button"
+        disabled={excluindo}
+        onClick={excluir}
+        className={`text-xs hover:underline disabled:opacity-50 ${
+          confirmando ? "font-semibold text-red-700" : "text-red-600"
+        }`}
+        title="Exclui a fatura lançada à mão e a cobrança pendente do mês"
+      >
+        {confirmando ? "Confirmar exclusão?" : "Excluir"}
+      </button>
+    </span>
+  );
 }
 
 /** Um bloco da tabela: as faturas de uma UC. */
@@ -181,7 +262,12 @@ export function UcBills(props: UcBillsProps) {
               </TableHeader>
               <TableBody>
                 {grupos.map((g) => (
-                  <UcGrupo key={g.consumerUnitId} grupo={g} agrupar={agrupar} />
+                  <UcGrupo
+                    key={g.consumerUnitId}
+                    grupo={g}
+                    agrupar={agrupar}
+                    onMudou={() => setInternalRefresh((k) => k + 1)}
+                  />
                 ))}
               </TableBody>
             </Table>
@@ -192,7 +278,15 @@ export function UcBills(props: UcBillsProps) {
   );
 }
 
-function UcGrupo({ grupo, agrupar }: { grupo: Grupo; agrupar: boolean }) {
+function UcGrupo({
+  grupo,
+  agrupar,
+  onMudou,
+}: {
+  grupo: Grupo;
+  agrupar: boolean;
+  onMudou: () => void;
+}) {
   return (
     <>
       {agrupar && (
@@ -290,6 +384,11 @@ function UcGrupo({ grupo, agrupar }: { grupo: Grupo; agrupar: boolean }) {
             ) : (
               "-"
             )}
+            <AcoesLancamentoManual
+              consumerUnitId={grupo.consumerUnitId}
+              bill={bill}
+              onMudou={onMudou}
+            />
           </TableCell>
         </TableRow>
       ))}

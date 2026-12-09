@@ -13,6 +13,13 @@
  * cobrança não tiver sido emitida. Fatura que veio da Infosimples ou de PDF
  * nunca é sobrescrita por digitação.
  *
+ * EDITAR (`billIdEditando` no form): corrige uma fatura lançada à mão — até o
+ * MÊS de referência. Trocando o mês, a cobrança e o repasse do mês errado são
+ * desfeitos e recriados no certo (lib/fatura-lancamento-manual-server.ts). A
+ * foto é opcional na edição; sem ela, fica a que já estava.
+ *
+ * DELETE ?billId=… exclui a fatura lançada à mão (e a cobrança/repasse do mês).
+ *
  * Quem pode: FULL_ADMIN_TRIO (isAdminRole).
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -22,6 +29,11 @@ import { isAdminRole } from "@/lib/roles";
 import { prisma } from "@/lib/prisma";
 import { saveBufferToStorage } from "@/lib/file-storage";
 import { populateBillingFromBill } from "@/lib/billing-populate";
+import {
+  LancamentoManualError,
+  desfazerLancamentoManual,
+  faturaManualEditavel,
+} from "@/lib/fatura-lancamento-manual-server";
 import { syncInvestorPayablesFromBill } from "@/lib/investor-payables";
 import {
   FONTE_LANCAMENTO_MANUAL,
@@ -64,15 +76,17 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   } catch {
     return NextResponse.json({ error: "Envie a foto e os dados como formulário" }, { status: 400 });
   }
-  const foto = form.get("foto");
-  if (!(foto instanceof File) || foto.size === 0) {
+  const billIdEditando = String(form.get("billIdEditando") ?? "") || null;
+  const fotoCampo = form.get("foto");
+  const foto = fotoCampo instanceof File && fotoCampo.size > 0 ? fotoCampo : null;
+  if (!foto && !billIdEditando) {
     return NextResponse.json({ error: "Anexe a foto da fatura" }, { status: 400 });
   }
-  const ext = TIPOS_ACEITOS[foto.type];
-  if (!ext) {
+  const ext = foto ? TIPOS_ACEITOS[foto.type] : null;
+  if (foto && !ext) {
     return NextResponse.json({ error: "A foto precisa ser JPG, PNG, WEBP ou PDF" }, { status: 400 });
   }
-  if (foto.size > TAMANHO_MAX) {
+  if (foto && foto.size > TAMANHO_MAX) {
     return NextResponse.json({ error: "Arquivo acima de 15 MB" }, { status: 400 });
   }
 
@@ -96,6 +110,25 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     );
   }
 
+  // EDIÇÃO: confere que a fatura original ainda pode ser mexida (manual, sem
+  // cobrança emitida, sem repasse pago) e guarda a foto atual.
+  let fotoAnterior: string | null = null;
+  let mesAnterior: { ano: number; mes: number; billId: string } | null = null;
+  if (billIdEditando) {
+    try {
+      const { bill } = await faturaManualEditavel(id, billIdEditando);
+      fotoAnterior = bill.pdfUrl;
+      if (bill.anoReferencia !== dados.ano || bill.mesReferencia !== dados.mes) {
+        mesAnterior = { ano: bill.anoReferencia, mes: bill.mesReferencia, billId: bill.id };
+      }
+    } catch (e) {
+      if (e instanceof LancamentoManualError) {
+        return NextResponse.json({ error: e.message }, { status: e.status });
+      }
+      throw e;
+    }
+  }
+
   // Competência já tem fatura? Só substitui lançamento manual ainda não cobrado.
   const existente = await prisma.consumerBill.findUnique({
     where: {
@@ -115,6 +148,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       { status: 409 },
     );
   }
+  if (existente && mesAnterior) {
+    // Mudando de mês para um mês que já tem OUTRA fatura manual: não junta as
+    // duas em silêncio — a pessoa decide qual fica (exclui a outra antes).
+    return NextResponse.json(
+      {
+        error: `Já existe outra fatura lançada à mão em ${String(dados.mes).padStart(2, "0")}/${dados.ano}. Exclua-a antes de mover esta para lá.`,
+      },
+      { status: 409 },
+    );
+  }
   if (existente) {
     const cobranca = await prisma.consumerUnitBilling.findFirst({
       where: { consumerUnitId: id, ano: dados.ano, mes: dados.mes, asaasChargeId: { not: null } },
@@ -128,11 +171,20 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
   }
 
-  const comp = `${dados.ano}-${String(dados.mes).padStart(2, "0")}`;
-  const subdir = `bills/${id}`;
-  const fileName = `${comp}-foto-${Date.now()}.${ext}`;
-  await saveBufferToStorage(Buffer.from(await foto.arrayBuffer()), subdir, fileName);
-  const pdfUrl = `/api/files/${subdir}/${fileName}`;
+  let pdfUrl = fotoAnterior;
+  if (foto) {
+    const comp = `${dados.ano}-${String(dados.mes).padStart(2, "0")}`;
+    const subdir = `bills/${id}`;
+    const fileName = `${comp}-foto-${Date.now()}.${ext}`;
+    await saveBufferToStorage(Buffer.from(await foto.arrayBuffer()), subdir, fileName);
+    pdfUrl = `/api/files/${subdir}/${fileName}`;
+  }
+
+  // Troca de mês: desfaz cobrança + repasse do mês errado e apaga a fatura
+  // de lá; a gravação abaixo cria tudo de novo no mês certo.
+  if (mesAnterior) {
+    await desfazerLancamentoManual(id, mesAnterior.billId, { apagarFatura: true });
+  }
 
   const agora = new Date();
   const campos = camposDaFatura(dados);
@@ -185,7 +237,32 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   return NextResponse.json({
     ok: true,
     billId: bill.id,
-    substituiu: !!existente,
+    substituiu: !!existente || !!billIdEditando,
+    mesAnterior: mesAnterior
+      ? `${String(mesAnterior.mes).padStart(2, "0")}/${mesAnterior.ano}`
+      : null,
     ...soma,
   });
+}
+
+export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await getServerSession(authOptions);
+  if (!session || !isAdminRole(session.user.role)) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  const { id } = await params;
+  const billId = new URL(req.url).searchParams.get("billId");
+  if (!billId) return NextResponse.json({ error: "Informe a fatura" }, { status: 400 });
+  try {
+    const bill = await desfazerLancamentoManual(id, billId, { apagarFatura: true });
+    console.info(
+      `[lancamento-manual] fatura ${bill.mesReferencia}/${bill.anoReferencia} da UC ${id} excluída por ${session.user.name ?? session.user.email}`,
+    );
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    if (e instanceof LancamentoManualError) {
+      return NextResponse.json({ error: e.message }, { status: e.status });
+    }
+    throw e;
+  }
 }
