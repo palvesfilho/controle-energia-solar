@@ -16,6 +16,7 @@ import {
 } from "@/lib/investor-debits";
 import { resolveDebitoPanel } from "@/lib/investor-debito-panel";
 import { injecaoDisponivelParaRateio } from "@/lib/injecao-usina";
+import { carregarHistoricoInvestidor } from "@/lib/investor-report-historico";
 
 export const runtime = "nodejs";
 
@@ -544,6 +545,17 @@ export async function POST(
     saldoCreditoAnterior: saldoCredito.saldoAnterior,
     saldoCreditoFinal: saldoCredito.saldoFinal,
     observacoes: null,
+    // 09/12/2026: relatórios novos (rascunho e publicação) saem no layout do
+    // demonstrativo do cliente. Snapshots antigos não têm o campo e seguem no
+    // layout antigo.
+    layout: "v2",
+    ...(await carregarHistoricoInvestidor({
+      plantId,
+      investorId: investorLink.investor.id,
+      ano,
+      mes,
+      atual: { kwhInjetado, kwhCompensado, valorReceber },
+    })),
   };
 
   // Saldo negativo: cria novo InvestorDebit e amortiza nos meses POSTERIORES

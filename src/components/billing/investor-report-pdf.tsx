@@ -13,6 +13,7 @@ import {
   Stop,
 } from "@react-pdf/renderer";
 import { formatCodigoUc } from "@/lib/uc-codigo";
+import { InvestorReportPDFv2 } from "./investor-report-pdf-v2";
 
 export interface InvestorReportData {
   plantName: string;
@@ -112,6 +113,19 @@ export interface InvestorReportData {
   saldoCreditoFinal: number;
 
   observacoes: string | null;
+
+  /**
+   * Layout do PDF. "v2" (09/12/2026) = padrão do demonstrativo do cliente,
+   * 1 página, marca da associação. Ausente = relatório publicado ANTES da
+   * mudança: continua no layout antigo, como foi enviado ao investidor.
+   */
+  layout?: "v2";
+  /** v2: injetado × compensado dos últimos 12 meses (relatórios publicados). */
+  historico12Meses?: Array<{ ano: number; mes: number; injetado: number | null; compensado: number | null }>;
+  /** v2: soma do "a receber" dos relatórios publicados + este mês. */
+  recebidoAcumulado?: number | null;
+  recebidoDesde?: string | null;
+  mesesComRecebimento?: number | null;
 }
 
 // Paleta Brasil Solar — espelha solar_fv.html do GERADOR_PROPOSTA
@@ -766,7 +780,16 @@ function UcCompensacaoTable({
   );
 }
 
+/**
+ * Escolhe o layout pelo snapshot: só quem tem `layout: "v2"` vai pro novo.
+ * Relatórios publicados antes de 09/12/2026 reabrem idênticos ao enviado.
+ */
 export function InvestorReportPDF({ data }: { data: InvestorReportData }) {
+  if (data.layout === "v2") return InvestorReportPDFv2({ data });
+  return InvestorReportPDFLegado({ data });
+}
+
+function InvestorReportPDFLegado({ data }: { data: InvestorReportData }) {
   const energiaRows: RowSpec[] = [
     {
       label: "Saldo acumulado anterior",
