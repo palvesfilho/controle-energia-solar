@@ -5,7 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { FileText, FileBarChart2, Filter, Search, Send, Receipt, X, XCircle, CheckCircle2, Plug, Hourglass, Mail, MessageCircle, UserX, RefreshCw, ShieldAlert, Download } from "lucide-react";
+import { FileText, FileBarChart2, Filter, Search, Send, Receipt, X, XCircle, CheckCircle2, Plug, Hourglass, Mail, MessageCircle, UserX, RefreshCw, ShieldAlert, Download, Eye } from "lucide-react";
 import { toast } from "sonner";
 import { formatMonthYear, formatBRL } from "@/lib/formatters";
 import {
@@ -63,6 +63,8 @@ interface Row {
   } | null;
   status: string;
   faturaDistribuidoraDisponivel: boolean;
+  /** PDF da fatura de energia da distribuidora no mês (null = sem PDF). */
+  faturaPdfUrl?: string | null;
   /**
    * 🔒 Trava de contato: emitir dispara email + WhatsApp, e sem os dois canais
    * a cobrança sairia sem ninguém ser avisado. `bloqueia` já considera a chave
@@ -376,6 +378,8 @@ export default function FaturamentoUCMesPage() {
   const [cobrancaSaving, setCobrancaSaving] = useState<"save" | "send" | null>(null);
   const [cancelingId, setCancelingId] = useState<string | null>(null);
   const [previewModal, setPreviewModal] = useState<{ billingId: string; codigoUc: string; nome: string } | null>(null);
+  // Prévia da FATURA DE ENERGIA (PDF da distribuidora) — o olho da coluna Cobrança.
+  const [faturaPreview, setFaturaPreview] = useState<{ pdfUrl: string; codigoUc: string; nome: string } | null>(null);
   const [validatingId, setValidatingId] = useState<string | null>(null);
   const [reenviandoId, setReenviandoId] = useState<string | null>(null);
 
@@ -1225,7 +1229,26 @@ export default function FaturamentoUCMesPage() {
                         <td className="px-3 py-2.5 font-mono text-xs">{formatCodigoUc(r.consumerUnit.codigoUc)}</td>
                         <td className="px-3 py-2.5 font-medium">{r.consumerUnit.nome}</td>
                         <td className="px-3 py-2.5 text-right tabular-nums">
-                          {r.billing?.valorCobranca != null ? formatBRL(r.billing.valorCobranca) : "-"}
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {r.billing?.valorCobranca != null ? formatBRL(r.billing.valorCobranca) : "-"}
+                            {r.faturaPdfUrl && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setFaturaPreview({
+                                    pdfUrl: r.faturaPdfUrl!,
+                                    codigoUc: r.consumerUnit.codigoUc,
+                                    nome: r.consumerUnit.nome,
+                                  })
+                                }
+                                title="Ver a fatura de energia da distribuidora"
+                                aria-label="Ver a fatura de energia da distribuidora"
+                                className="p-0.5 rounded text-muted-foreground hover:text-blue-700 hover:bg-muted dark:hover:text-blue-400 transition-colors"
+                              >
+                                <Eye className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
                         </td>
                         <td className="px-3 py-2.5 text-center">
                           <Badge className={`${st.className} text-white`}>{st.label}</Badge>
@@ -1808,6 +1831,51 @@ export default function FaturamentoUCMesPage() {
               src={`/api/admin/faturamento/unidades-consumidoras/${previewModal.billingId}/demonstrativo`}
               className="flex-1 w-full border-0 rounded-b-lg"
               title="Demonstrativo da cobrança"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* PRÉVIA DA FATURA DE ENERGIA — PDF da distribuidora */}
+      {faturaPreview && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3"
+          onClick={() => setFaturaPreview(null)}
+        >
+          <div
+            className="bg-background rounded-lg shadow-xl w-full max-w-3xl h-[88vh] border flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-4 py-2.5 border-b">
+              <div>
+                <h2 className="text-sm font-semibold">Fatura de energia</h2>
+                <p className="text-xs text-muted-foreground">
+                  UC {formatCodigoUc(faturaPreview.codigoUc)} — {faturaPreview.nome}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <a
+                  href={faturaPreview.pdfUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-xs px-2.5 py-1 rounded border hover:bg-muted transition-colors"
+                >
+                  Abrir em nova aba
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setFaturaPreview(null)}
+                  className="p-1 rounded hover:bg-muted"
+                  aria-label="Fechar"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <iframe
+              src={faturaPreview.pdfUrl}
+              className="flex-1 w-full border-0 rounded-b-lg"
+              title="Fatura de energia da distribuidora"
             />
           </div>
         </div>

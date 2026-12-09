@@ -112,6 +112,8 @@ export async function GET(req: NextRequest) {
     billing: billingByUc.get(u.id) ?? null,
     status: billingByUc.get(u.id)?.status ?? "PENDENTE",
     faturaDistribuidoraDisponivel: ucsComFatura.has(u.id),
+    // PDF da fatura de energia (RGE/CPFL) do mês — o "olho" da coluna Cobrança.
+    faturaPdfUrl: faturaByUc.get(u.id)?.pdfUrl ?? null,
     emImplantacao: !jaCompensaram.has(u.id),
     // 🔒 DUPLA CONFERÊNCIA (lib/fatura-conferencia.ts) — a recusa dura mora no
     // servidor; aqui a tela mostra O QUE divergiu e deixa o operador escolher.
