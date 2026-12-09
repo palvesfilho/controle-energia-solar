@@ -20,6 +20,18 @@ import { ExportarTabela } from "@/components/ui/exportar-tabela";
 import { FiltroColuna } from "@/components/ui/filtro-coluna";
 import { AvisoPrimeirasCompensacoes } from "@/components/consumer-units/aviso-primeiras-compensacoes";
 
+/**
+ * Onde preencher o contato da cobrança. Email/telefone moram no cadastro do
+ * CONSUMIDOR (consumer.email / emailsRecebimento / phone), não na UC — e
+ * `/admin/unidades-consumidoras/[id]` nem existe (dava 404). Sem cliente
+ * vinculado, a pendência é justamente vincular um: vai para a edição da UC.
+ */
+function linkCadastroContato(uc: { id: string; consumer: { id: string } | null }) {
+  return uc.consumer
+    ? `/admin/consumidores/${uc.consumer.id}`
+    : `/admin/unidades-consumidoras/${uc.id}/editar`;
+}
+
 interface Row {
   consumerUnit: {
     id: string;
@@ -818,7 +830,7 @@ export default function FaturamentoUCMesPage() {
                       </td>
                       <td className="px-2 py-1.5 text-right">
                         <Link
-                          href={`/admin/unidades-consumidoras/${r.consumerUnit.id}`}
+                          href={linkCadastroContato(r.consumerUnit)}
                           className="text-blue-700 dark:text-blue-400 hover:underline font-medium"
                         >
                           Abrir cadastro
@@ -1273,7 +1285,7 @@ export default function FaturamentoUCMesPage() {
                               <>
                                 {botaoVisualizar}
                                 <Link
-                                  href={`/admin/unidades-consumidoras/${r.consumerUnit.id}`}
+                                  href={linkCadastroContato(r.consumerUnit)}
                                   title={`Não é possível cobrar: ${r.contato.pendencia}. A cobrança envia email e WhatsApp ao cliente — clique para abrir o cadastro e preencher.`}
                                   className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-100 text-red-800 hover:bg-red-200 dark:bg-red-950/40 dark:text-red-200 dark:hover:bg-red-900/40 transition-colors text-xs font-medium"
                                 >
