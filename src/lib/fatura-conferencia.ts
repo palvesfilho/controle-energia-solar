@@ -26,12 +26,16 @@
  *   - LIBERADA    — operador conferiu e manteve a Infosimples (libera).
  *   - null        — fatura nunca conferida (legado / upload manual, que JÁ é
  *                   lido pelo nosso leitor) → não trava.
+ *   - MANUAL_A_CONFERIR — fatura DIGITADA a partir de foto (lib/fatura-
+ *                   lancamento-manual.ts): não há segunda leitura, então TRAVA
+ *                   até alguém conferir os números contra a foto.
+ *   - MANUAL_CONFERIDA  — alguém conferiu a fatura digitada (libera).
  */
 import { prisma } from "@/lib/prisma";
 import { readFromStorage } from "@/lib/file-storage";
 import { parseFaturaPdf } from "@/lib/fatura-pdf-parser";
 
-export const STATUS_TRAVA_CONFERENCIA = ["DIVERGENTE", "ERRO_PDF"] as const;
+export const STATUS_TRAVA_CONFERENCIA = ["DIVERGENTE", "ERRO_PDF", "MANUAL_A_CONFERIR"] as const;
 
 /** Código de recusa devolvido em `skipped`, no mesmo formato de `no_value`. */
 export const SKIP_FATURA_DIVERGENTE = "fatura_divergente";
@@ -161,6 +165,17 @@ export async function conferirFatura(billId: string): Promise<ResultadoConferenc
  * conferido por uma pessoa.
  */
 export async function conferirEGravar(billId: string): Promise<ResultadoConferencia> {
+  // Fatura DIGITADA a partir de foto: não há PDF para ler. Reconferir daria
+  // ERRO_PDF e apagaria quem lançou / quem conferiu — a conferência dela é
+  // humana (lib/fatura-lancamento-manual.ts). Quando a Infosimples trouxer a
+  // fatura de verdade, o upsert troca a fonte e aí sim ela é conferida.
+  const fonte = await prisma.consumerBill.findUnique({
+    where: { id: billId },
+    select: { fonteConsulta: true, conferenciaStatus: true },
+  });
+  if (fonte?.fonteConsulta === "LANCAMENTO_MANUAL") {
+    return { status: fonte.conferenciaStatus === "MANUAL_CONFERIDA" ? "CONFERIDA" : "DIVERGENTE", divergencias: [] };
+  }
   const r = await conferirFatura(billId);
   const atual = await prisma.consumerBill.findUnique({
     where: { id: billId },

@@ -101,6 +101,31 @@ export async function importarFaturaPdf(arrayBuffer: ArrayBuffer): Promise<Fatur
     await saveBufferToStorage(bufferParaDisco, subdir, fileName);
     pdfUrl = `/api/files/${subdir}/${fileName}`;
 
+    // Fatura que tinha sido DIGITADA a partir de foto (lib/fatura-lancamento-
+    // manual.ts) e agora chegou em PDF: o PDF manda, e a trava "conferir a
+    // digitação" deixa de fazer sentido — senão a cobrança ficaria presa num
+    // status que nenhuma tela resolve mais.
+    const anterior = await prisma.consumerBill.findUnique({
+      where: {
+        consumerUnitId_anoReferencia_mesReferencia: {
+          consumerUnitId: unit.id,
+          anoReferencia,
+          mesReferencia,
+        },
+      },
+      select: { fonteConsulta: true },
+    });
+    const limpaLancamentoManual =
+      anterior?.fonteConsulta === "LANCAMENTO_MANUAL"
+        ? {
+            conferenciaStatus: null,
+            conferenciaDivergencias: null,
+            conferenciaEm: null,
+            conferenciaLiberadaPor: null,
+            conferenciaLiberadaEm: null,
+          }
+        : {};
+
     const upserted = await prisma.consumerBill.upsert({
       where: {
         consumerUnitId_anoReferencia_mesReferencia: {
@@ -109,7 +134,7 @@ export async function importarFaturaPdf(arrayBuffer: ArrayBuffer): Promise<Fatur
           mesReferencia,
         },
       },
-      update: { ...parsed.bill, pdfUrl, plantId, syncedAt: new Date() },
+      update: { ...parsed.bill, ...limpaLancamentoManual, pdfUrl, plantId, syncedAt: new Date() },
       create: {
         consumerUnitId: unit.id,
         plantId,

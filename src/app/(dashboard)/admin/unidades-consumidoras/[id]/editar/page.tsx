@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { UCForm, UCFormData, EMPTY_UC_FORM, percentDbToInput } from "@/components/consumer-units/uc-form";
 import { UcCredentialsForm } from "@/components/consumer-units/uc-credentials-form";
 import { UcBills } from "@/components/consumer-units/uc-bills";
+import { motivoNaoPodeLancar } from "@/lib/fatura-lancamento-manual";
 import { Separator } from "@/components/ui/separator";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -62,6 +63,8 @@ export default function EditarUCPage() {
   // pareceria recém-cadastrada e cairia na dispensa por engano.
   const [createdAt, setCreatedAt] = useState<string | null>(null);
   const [acessoPrazoEm, setAcessoPrazoEm] = useState<string | null>(null);
+  // "Lançar fatura manualmente" (foto) — só Grupo B da Associação.
+  const [bloqueioLancamento, setBloqueioLancamento] = useState<string | null>(null);
 
   const carregarUc = useCallback(() => {
     return fetch(`/api/consumer-units/${id}`)
@@ -75,6 +78,13 @@ export default function EditarUCPage() {
         setDocumentos(uc as DocumentosDoCadastro);
         setCreatedAt(uc.createdAt ?? null);
         setAcessoPrazoEm(uc.acessoPrazoEm ?? null);
+        setBloqueioLancamento(
+          motivoNaoPodeLancar({
+            origem: uc.origem ?? null,
+            grupo: uc.grupo ?? null,
+            modalidadeTarifaria: uc.modalidadeTarifaria ?? null,
+          }),
+        );
         setInitialData({
           nome: uc.nome ?? "",
           // Exibe no padrão da concessionária; a API normaliza pra dígitos ao salvar.
@@ -298,7 +308,11 @@ export default function EditarUCPage() {
       </div>
 
       <div className="space-y-3">
-        <UcBills consumerUnitId={id} refreshKey={billsRefreshKey} />
+        <UcBills
+          consumerUnitId={id}
+          refreshKey={billsRefreshKey}
+          lancamentoManual={{ bloqueio: bloqueioLancamento }}
+        />
       </div>
 
       <Separator />

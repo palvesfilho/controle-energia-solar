@@ -124,6 +124,8 @@ export async function GET(req: NextRequest) {
         ? (JSON.parse(f.conferenciaDivergencias) as {
             divergencias?: unknown[];
             erro?: string | null;
+            // Fatura DIGITADA a partir de foto (lib/fatura-lancamento-manual.ts).
+            lancamento?: unknown;
           })
         : null;
       return {
@@ -135,6 +137,7 @@ export async function GET(req: NextRequest) {
         ),
         divergencias: det?.divergencias ?? [],
         erro: det?.erro ?? null,
+        lancamento: det?.lancamento ?? null,
         liberadaPor: f.conferenciaLiberadaPor,
         liberadaEm: f.conferenciaLiberadaEm,
       };

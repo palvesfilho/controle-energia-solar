@@ -105,10 +105,24 @@ interface Row {
       pdf: number | string | null;
     }[];
     erro: string | null;
+    /**
+     * Fatura DIGITADA a partir de foto (lib/fatura-lancamento-manual.ts):
+     * quem lançou e os números, para conferir contra a foto. null nas demais.
+     */
+    lancamento: {
+      por: string;
+      em: string;
+      somaItens: number;
+      diferenca: number;
+      linhas: { rotulo: string; valor: string }[];
+    } | null;
     liberadaPor: string | null;
     liberadaEm: string | null;
   } | null;
 }
+
+/** Fatura lançada à mão (foto) aguardando alguém conferir — trava a cobrança. */
+const MANUAL_A_CONFERIR = "MANUAL_A_CONFERIR";
 
 /** Valor de um campo conferido, como o operador lê na fatura. */
 function formatValorConferido(
@@ -217,6 +231,10 @@ const FACETAS: Faceta<Row>[] = [
     valor: (r) =>
       !r.conferencia
         ? "Não conferida"
+        : r.conferencia.status === MANUAL_A_CONFERIR
+          ? "Lançada à mão — conferir"
+          : r.conferencia.status === "MANUAL_CONFERIDA"
+            ? "Lançada à mão — conferida"
         : r.conferencia.trava
           ? "Divergente"
           : r.conferencia.status === "CONFERIDA"
@@ -475,13 +493,18 @@ export default function FaturamentoUCMesPage() {
    * sobre o filtro — filtrar a tela não resolve a divergência.
    */
   const faturasDivergentes = useMemo(
-    () => rows.filter((r) => r.conferencia?.trava),
+    () => rows.filter((r) => r.conferencia?.trava && r.conferencia.status !== MANUAL_A_CONFERIR),
+    [rows],
+  );
+  /** Faturas DIGITADAS a partir de foto esperando alguém conferir contra a foto. */
+  const faturasManuais = useMemo(
+    () => rows.filter((r) => r.conferencia?.status === MANUAL_A_CONFERIR),
     [rows],
   );
   const [conferindoId, setConferindoId] = useState<string | null>(null);
   const resolverConferencia = async (
     billId: string,
-    acao: "USAR_PDF" | "MANTER_INFOSIMPLES" | "RECONFERIR",
+    acao: "USAR_PDF" | "MANTER_INFOSIMPLES" | "RECONFERIR" | "CONFIRMAR_MANUAL",
   ) => {
     setConferindoId(billId);
     try {
@@ -496,7 +519,9 @@ export default function FaturamentoUCMesPage() {
         return;
       }
       toast.success(
-        acao === "USAR_PDF"
+        acao === "CONFIRMAR_MANUAL"
+          ? "Fatura conferida — cobrança liberada"
+          : acao === "USAR_PDF"
           ? "Valores do PDF gravados e cobrança recalculada"
           : acao === "MANTER_INFOSIMPLES"
             ? "Fatura liberada mantendo a leitura da Infosimples"
@@ -873,6 +898,108 @@ export default function FaturamentoUCMesPage() {
               aba="Sem contato"
               className="h-8"
             />
+          </CardContent>
+        </Card>
+      )}
+
+      {/* ✍️ FATURA LANÇADA À MÃO (foto) — não há segunda leitura, então a
+          cobrança fica TRAVADA até alguém conferir os números contra a foto
+          (lib/fatura-lancamento-manual.ts). */}
+      {faturasManuais.length > 0 && (
+        <Card id="faturas-manuais" className="border-amber-300 dark:border-amber-900">
+          <CardContent className="p-4 space-y-3">
+            <div className="flex items-start gap-3">
+              <ShieldAlert className="h-5 w-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-amber-800 dark:text-amber-300">
+                  {faturasManuais.length}{" "}
+                  {faturasManuais.length === 1
+                    ? "fatura lançada à mão aguardando conferência"
+                    : "faturas lançadas à mão aguardando conferência"}{" "}
+                  — a cobrança está bloqueada
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Estas faturas foram digitadas a partir da foto que o cliente mandou. Abra a foto e
+                  confira cada número antes de liberar. Se algo estiver errado, lance de novo na tela
+                  da UC.
+                </p>
+              </div>
+            </div>
+            <div className="space-y-3 max-h-[32rem] overflow-y-auto">
+              {faturasManuais.map((r) => {
+                const c = r.conferencia!;
+                const l = c.lancamento;
+                const ocupado = conferindoId === c.billId;
+                return (
+                  <div key={c.billId} className="rounded border p-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-sm">
+                        <span className="font-mono text-xs mr-2">
+                          {formatCodigoUc(r.consumerUnit.codigoUc)}
+                        </span>
+                        <span className="font-medium">{r.consumerUnit.nome}</span>
+                        {l && (
+                          <span className="ml-2 text-xs text-muted-foreground">
+                            lançada por {l.por} em{" "}
+                            {new Date(l.em).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {c.pdfUrl && (
+                          <a
+                            href={c.pdfUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 text-xs font-medium"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                            Abrir foto da fatura
+                          </a>
+                        )}
+                        <Link
+                          href={`/admin/unidades-consumidoras/${r.consumerUnit.id}/editar`}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-200 text-slate-800 hover:bg-slate-300 dark:bg-slate-700 dark:text-slate-100 text-xs font-medium"
+                        >
+                          Corrigir (lançar de novo)
+                        </Link>
+                        <button
+                          type="button"
+                          disabled={ocupado}
+                          onClick={() => resolverConferencia(c.billId, "CONFIRMAR_MANUAL")}
+                          title="Conferi cada número contra a foto: está tudo certo"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-700 text-xs font-medium disabled:opacity-50"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          Conferido — liberar cobrança
+                        </button>
+                      </div>
+                    </div>
+                    {l && (
+                      <>
+                        <table className="w-full text-xs" data-tabela={`lancamento-${c.billId}`}>
+                          <tbody>
+                            {l.linhas.map((x) => (
+                              <tr key={x.rotulo} className="border-t">
+                                <td className="py-1">{x.rotulo}</td>
+                                <td className="py-1 text-right tabular-nums font-medium">{x.valor}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                        {Math.abs(l.diferenca) > 0.05 && (
+                          <p className="text-xs font-medium text-red-700 dark:text-red-300">
+                            ⚠ A soma dos itens não fechou com o total: diferença de{" "}
+                            {formatBRL(l.diferenca)} — quem lançou confirmou assim mesmo. Confira com
+                            atenção.
+                          </p>
+                        )}
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </CardContent>
         </Card>
       )}
@@ -1313,14 +1440,25 @@ export default function FaturamentoUCMesPage() {
                                  lado a lado, onde o operador escolhe o certo. */
                               <>
                                 {botaoVisualizar}
-                                <a
-                                  href="#faturas-divergentes"
-                                  title="A leitura da Infosimples e o PDF da fatura não batem. Confira no painel acima e escolha o valor certo para liberar a cobrança."
-                                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-100 text-red-800 hover:bg-red-200 dark:bg-red-950/40 dark:text-red-200 dark:hover:bg-red-900/40 transition-colors text-xs font-medium"
-                                >
-                                  <ShieldAlert className="h-3.5 w-3.5" />
-                                  Fatura divergente — conferir
-                                </a>
+                                {r.conferencia?.status === MANUAL_A_CONFERIR ? (
+                                  <a
+                                    href="#faturas-manuais"
+                                    title="Fatura digitada a partir da foto do cliente. Confira os números contra a foto no painel acima para liberar a cobrança."
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-amber-100 text-amber-900 hover:bg-amber-200 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-900/40 transition-colors text-xs font-medium"
+                                  >
+                                    <ShieldAlert className="h-3.5 w-3.5" />
+                                    Fatura manual — conferir
+                                  </a>
+                                ) : (
+                                  <a
+                                    href="#faturas-divergentes"
+                                    title="A leitura da Infosimples e o PDF da fatura não batem. Confira no painel acima e escolha o valor certo para liberar a cobrança."
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-100 text-red-800 hover:bg-red-200 dark:bg-red-950/40 dark:text-red-200 dark:hover:bg-red-900/40 transition-colors text-xs font-medium"
+                                  >
+                                    <ShieldAlert className="h-3.5 w-3.5" />
+                                    Fatura divergente — conferir
+                                  </a>
+                                )}
                               </>
                             ) : travadoPorContato ? (
                               /* 0b. TRAVA DE CONTATO — falta email e/ou celular.

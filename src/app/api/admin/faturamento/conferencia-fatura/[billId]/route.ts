@@ -10,6 +10,9 @@
  *                         recalcula a cobrança e o repasse → CORRIGIDA.
  *   - MANTER_INFOSIMPLES  mantém o que está gravado → LIBERADA.
  *   - RECONFERIR          lê o PDF de novo (ex.: depois de ajustar o leitor).
+ *   - CONFIRMAR_MANUAL    fatura DIGITADA a partir de foto
+ *                         (lib/fatura-lancamento-manual.ts): alguém conferiu
+ *                         os números contra a foto → MANUAL_CONFERIDA.
  *
  * Quem pode: FULL_ADMIN_TRIO (ADMIN, GESTOR, FINANCEIRO).
  */
@@ -42,6 +45,27 @@ export async function POST(req: NextRequest, ctx: RouteCtx) {
 
   const quem =
     session.user.name ?? session.user.email ?? (session.user as { id?: string }).id ?? "—";
+
+  if (bill.conferenciaStatus === "MANUAL_A_CONFERIR") {
+    if (acao !== "CONFIRMAR_MANUAL") {
+      return NextResponse.json(
+        { error: "Fatura lançada à mão: confira contra a foto ou lance de novo na tela da UC" },
+        { status: 400 },
+      );
+    }
+    await prisma.consumerBill.update({
+      where: { id: billId },
+      data: {
+        conferenciaStatus: "MANUAL_CONFERIDA",
+        conferenciaLiberadaPor: quem,
+        conferenciaLiberadaEm: new Date(),
+      },
+    });
+    return NextResponse.json({ ok: true, status: "MANUAL_CONFERIDA" });
+  }
+  if (acao === "CONFIRMAR_MANUAL") {
+    return NextResponse.json({ error: "Esta fatura não está aguardando conferência manual" }, { status: 400 });
+  }
 
   if (acao === "RECONFERIR") {
     const r = await conferirEGravar(billId);

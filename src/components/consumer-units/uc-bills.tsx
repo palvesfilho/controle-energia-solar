@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/table";
 import { FileText } from "lucide-react";
 import { UploadFaturasButton } from "@/components/billing/upload-faturas-button";
+import { LancarFaturaManualDialog } from "@/components/consumer-units/lancar-fatura-manual-dialog";
 import { formatCodigoUc } from "@/lib/uc-codigo";
 
 interface Bill {
@@ -66,11 +67,21 @@ function formatKwh(value: number | null): string {
  * falha de download (caso CASA ANDRÉ, 07/08/2026).
  */
 type UcBillsProps =
-  | { consumerUnitId: string; proprietarioId?: never; refreshKey?: number }
-  | { proprietarioId: string; consumerUnitId?: never; refreshKey?: number };
+  | {
+      consumerUnitId: string;
+      proprietarioId?: never;
+      refreshKey?: number;
+      /**
+       * Mostra "Lançar fatura manualmente" (fatura digitada da foto). `bloqueio`
+       * = por que esta UC não pode (Grupo A, Brasil Solar…); null = pode.
+       * Ausente = botão não aparece.
+       */
+      lancamentoManual?: { bloqueio: string | null };
+    }
+  | { proprietarioId: string; consumerUnitId?: never; refreshKey?: number; lancamentoManual?: never };
 
 export function UcBills(props: UcBillsProps) {
-  const { consumerUnitId, proprietarioId, refreshKey } = props;
+  const { consumerUnitId, proprietarioId, refreshKey, lancamentoManual } = props;
   const [grupos, setGrupos] = useState<Grupo[]>([]);
   const [loading, setLoading] = useState(true);
   const [internalRefresh, setInternalRefresh] = useState(0);
@@ -132,10 +143,19 @@ export function UcBills(props: UcBillsProps) {
             <FileText className="h-5 w-5 text-green-700" />
             <CardTitle className="text-base">Faturas ({total})</CardTitle>
           </div>
-          <UploadFaturasButton
-            variant="outline"
-            onUploadComplete={() => setInternalRefresh((k) => k + 1)}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            {consumerUnitId && lancamentoManual && (
+              <LancarFaturaManualDialog
+                consumerUnitId={consumerUnitId}
+                bloqueio={lancamentoManual.bloqueio}
+                onSalvo={() => setInternalRefresh((k) => k + 1)}
+              />
+            )}
+            <UploadFaturasButton
+              variant="outline"
+              onUploadComplete={() => setInternalRefresh((k) => k + 1)}
+            />
+          </div>
         </div>
       </CardHeader>
       <CardContent>
@@ -252,7 +272,9 @@ function UcGrupo({ grupo, agrupar }: { grupo: Grupo; agrupar: boolean }) {
           </TableCell>
           <TableCell>
             <Badge variant="outline" className="text-xs">
-              {bill.fonteConsulta || "N/A"}
+              {bill.fonteConsulta === "LANCAMENTO_MANUAL"
+                ? "Lançada à mão (foto)"
+                : bill.fonteConsulta || "N/A"}
             </Badge>
           </TableCell>
           <TableCell>
@@ -263,7 +285,7 @@ function UcGrupo({ grupo, agrupar }: { grupo: Grupo; agrupar: boolean }) {
                 rel="noopener noreferrer"
                 className="text-blue-600 hover:underline text-xs"
               >
-                Ver PDF
+                {bill.fonteConsulta === "LANCAMENTO_MANUAL" ? "Ver foto" : "Ver PDF"}
               </a>
             ) : (
               "-"

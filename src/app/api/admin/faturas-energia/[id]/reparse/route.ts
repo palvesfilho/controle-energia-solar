@@ -36,10 +36,19 @@ export async function POST(
       pdfUrl: true,
       consumerUnitId: true,
       tarifasManuaisEm: true,
+      fonteConsulta: true,
     },
   });
   if (!bill) {
     return NextResponse.json({ error: "Fatura não encontrada" }, { status: 404 });
+  }
+  // Fatura digitada a partir de FOTO: o anexo é imagem, não há texto para
+  // re-extrair (lib/fatura-lancamento-manual.ts). Corrige-se lançando de novo.
+  if (bill.fonteConsulta === "LANCAMENTO_MANUAL") {
+    return NextResponse.json(
+      { error: "Fatura lançada à mão a partir de foto — para corrigir, lance de novo na tela da UC" },
+      { status: 400 },
+    );
   }
   if (!bill.pdfUrl) {
     return NextResponse.json(
