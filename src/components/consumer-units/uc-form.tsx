@@ -177,6 +177,28 @@ export const percentInputToDb = (v: string): string => {
   return String(Number((n / 100).toFixed(4)));
 };
 
+/**
+ * Os campos de percentual guardam a fatia COBRADA do cliente (80 = paga 80%),
+ * não o desconto. O rótulo antigo "Desconto de Contrato" induzia a digitar o
+ * desconto (20) — caso EDGAR, 10/12/2026. Mostra o desconto equivalente ao vivo.
+ */
+function DescontoEquivalente({ valor }: { valor: string }) {
+  const n = Number(valor);
+  if (valor.trim() === "" || !Number.isFinite(n) || n < 0 || n > 100) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        Digite quanto o cliente PAGA (ex.: 80 = paga 80%, desconto de 20%).
+      </p>
+    );
+  }
+  const desconto = Number((100 - n).toFixed(2));
+  return (
+    <p className="text-xs text-muted-foreground">
+      Cliente paga {n}% → <strong>desconto de {desconto}%</strong>
+    </p>
+  );
+}
+
 interface Props {
   /**
    * O `cpfCnpj` desta UC veio da ADESÃO assinada no CRM (não de importação da
@@ -774,8 +796,8 @@ export function UCForm({
           <div className="space-y-2">
             <Label htmlFor="percentCompensado">
               {form.regraRemuneracao === "DESC_COMPENSADA_INSTANTEO"
-                ? "Desconto de Contrato sobre o Compensado (%)"
-                : "Desconto de Contrato (%)"}
+                ? "% cobrado do cliente sobre o Compensado"
+                : "% cobrado do cliente (compensado)"}
             </Label>
             <div className="relative">
               <Input
@@ -793,9 +815,10 @@ export function UCForm({
                 %
               </span>
             </div>
+            <DescontoEquivalente valor={form.percentCompensado} />
           </div>
           <div className="space-y-2">
-            <Label htmlFor="percentBandeira">Desconto de Contrato sobre Bandeira (%)</Label>
+            <Label htmlFor="percentBandeira">% cobrado do cliente sobre Bandeira</Label>
             <div className="relative">
               <Input
                 id="percentBandeira"
@@ -812,10 +835,11 @@ export function UCForm({
                 %
               </span>
             </div>
+            <DescontoEquivalente valor={form.percentBandeira} />
           </div>
           {form.regraRemuneracao === "DESC_COMPENSADA_INSTANTEO" && (
             <div className="space-y-2">
-              <Label htmlFor="percentInstantaneo">Desconto de Contrato sobre o Instantâneo (%)</Label>
+              <Label htmlFor="percentInstantaneo">% cobrado do cliente sobre o Instantâneo</Label>
               <div className="relative">
                 <Input
                   id="percentInstantaneo"
@@ -832,6 +856,7 @@ export function UCForm({
                   %
                 </span>
               </div>
+              <DescontoEquivalente valor={form.percentInstantaneo} />
               <p className="text-xs text-muted-foreground">
                 Energia gerada e consumida na hora. Vazio = usa o percentual do compensado.
               </p>

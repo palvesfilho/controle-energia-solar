@@ -258,7 +258,7 @@ function NovaUCConteudo() {
               <strong>Desconto combinado na proposta: {ucCrm.descontoPercent}%</strong>
               {ucCrm.planoContrato ? ` · plano ${ucCrm.planoContrato}` : ""}
               {ucCrm.fidelidadeMeses != null ? ` · fidelidade ${ucCrm.fidelidadeMeses} meses` : ""}
-              {" — já preenchido abaixo como Desconto de Contrato de "}
+              {" — já preenchido abaixo como "}
               {descontoParaInputPercentCobrado(ucCrm.descontoPercent)}% cobrados sobre a energia
               compensada.
               {ucCrm.vendedorNome && (
