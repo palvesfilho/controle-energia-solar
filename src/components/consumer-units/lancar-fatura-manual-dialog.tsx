@@ -27,6 +27,7 @@ import {
   COR_BANDEIRA,
   TOLERANCIA_SOMA,
   conferirSoma,
+  errosLeitura,
   type CorBandeira,
   type LancamentoManualInput,
 } from "@/lib/fatura-lancamento-manual";
@@ -53,7 +54,8 @@ type CampoNum =
   | "injetadaOucKwh" | "injetadaOucTeValor" | "injetadaOucTusdValor"
   | "injetadaPropriaKwh" | "injetadaPropriaTeValor" | "injetadaPropriaTusdValor"
   | "ajusteSaldoCredito" | "devolPagamentoIndevido" | "iluminacaoPublicaCip"
-  | "outrosAcrescimos" | "outrosCreditos" | "saldoCreditosKwh";
+  | "outrosAcrescimos" | "outrosCreditos" | "saldoCreditosKwh"
+  | "injetadaMedidorKwh";
 
 function mesPadrao() {
   // A fatura que chega agora é, quase sempre, a do mês anterior.
@@ -78,8 +80,15 @@ export function LancarFaturaManualDialog({
   bloqueio,
   onSalvo,
   edicao,
+  exigeLeituras = false,
 }: {
   consumerUnitId: string;
+  /**
+   * A regra da UC cobra o consumo INSTANTÂNEO (DESC_COMPENSADA_INSTANTEO):
+   * datas de leitura e injetada do medidor viram obrigatórias — a geração do
+   * inversor é buscada exatamente entre as duas leituras.
+   */
+  exigeLeituras?: boolean;
   /** Texto = UC não pode usar o lançamento manual (Grupo A, Brasil Solar…). */
   bloqueio: string | null;
   onSalvo: () => void;
@@ -97,6 +106,8 @@ export function LancarFaturaManualDialog({
   const [ano, setAno] = useState(inicial.ano);
   const [mes, setMes] = useState(inicial.mes);
   const [vencimento, setVencimento] = useState("");
+  const [leituraAnterior, setLeituraAnterior] = useState("");
+  const [leituraAtual, setLeituraAtual] = useState("");
   const [bandeira, setBandeira] = useState<CorBandeira>("Verde");
   const [geracaoPropria, setGeracaoPropria] = useState(false);
   const [aceitarDiferenca, setAceitarDiferenca] = useState(false);
@@ -129,10 +140,13 @@ export function LancarFaturaManualDialog({
       outrosAcrescimos: n("outrosAcrescimos"),
       outrosCreditos: n("outrosCreditos"),
       saldoCreditosKwh: n("saldoCreditosKwh"),
+      dataLeituraAnterior: leituraAnterior || null,
+      dataLeituraAtual: leituraAtual || null,
+      injetadaMedidorKwh: n("injetadaMedidorKwh"),
       aceitarDiferenca,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ano, mes, vencimento, bandeira, geracaoPropria, aceitarDiferenca, txt],
+    [ano, mes, vencimento, bandeira, geracaoPropria, aceitarDiferenca, txt, leituraAnterior, leituraAtual],
   );
 
   const soma = conferirSoma(dados);
@@ -145,7 +159,9 @@ export function LancarFaturaManualDialog({
     (["valorTotal", "consumoKwh", "consumoTeValor", "consumoTusdValor",
       "injetadaOucKwh", "injetadaOucTeValor", "injetadaOucTusdValor"] as CampoNum[])
       .every((c) => n(c) != null);
-  const podeSalvar = obrigatoriosOk && (fecha || aceitarDiferenca) && !salvando;
+  const problemasLeitura = errosLeitura(dados, exigeLeituras);
+  const podeSalvar =
+    obrigatoriosOk && problemasLeitura.length === 0 && (fecha || aceitarDiferenca) && !salvando;
 
   const abrir = () => {
     if (edicao) {
@@ -153,6 +169,8 @@ export function LancarFaturaManualDialog({
       setAno(d.ano);
       setMes(d.mes);
       setVencimento(d.vencimento);
+      setLeituraAnterior(d.dataLeituraAnterior ?? "");
+      setLeituraAtual(d.dataLeituraAtual ?? "");
       setBandeira(d.bandeira);
       setGeracaoPropria(
         !!(d.injetadaPropriaKwh || d.injetadaPropriaTeValor || d.injetadaPropriaTusdValor),
@@ -165,7 +183,7 @@ export function LancarFaturaManualDialog({
         "injetadaOucKwh", "injetadaOucTeValor", "injetadaOucTusdValor",
         "injetadaPropriaKwh", "injetadaPropriaTeValor", "injetadaPropriaTusdValor",
         "ajusteSaldoCredito", "devolPagamentoIndevido", "iluminacaoPublicaCip",
-        "outrosAcrescimos", "outrosCreditos", "saldoCreditosKwh",
+        "outrosAcrescimos", "outrosCreditos", "saldoCreditosKwh", "injetadaMedidorKwh",
       ];
       const t: Partial<Record<CampoNum, string>> = {};
       for (const c of campos) t[c] = txtNum(d[c] as number | null | undefined);
@@ -173,6 +191,7 @@ export function LancarFaturaManualDialog({
       for (const c of ["injetadaOucKwh", "injetadaOucTeValor", "injetadaOucTusdValor"] as CampoNum[]) {
         if (!t[c]) t[c] = "0";
       }
+      if (d.injetadaMedidorKwh === 0) t.injetadaMedidorKwh = "0";
       setTxt(t);
     }
     setAberto(true);
@@ -183,6 +202,8 @@ export function LancarFaturaManualDialog({
     setAno(p.ano);
     setMes(p.mes);
     setVencimento("");
+    setLeituraAnterior("");
+    setLeituraAtual("");
     setBandeira("Verde");
     setGeracaoPropria(false);
     setAceitarDiferenca(false);
@@ -328,6 +349,53 @@ export function LancarFaturaManualDialog({
               />
             </div>
             {campo("valorTotal", "Total a pagar (R$) *")}
+
+            {secao(exigeLeituras ? "Leitura do medidor *" : "Leitura do medidor")}
+            <p
+              className={`col-span-full -mt-1 text-[11px] ${
+                exigeLeituras ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground"
+              }`}
+            >
+              {exigeLeituras
+                ? "Esta UC cobra o consumo instantâneo: a geração do inversor é buscada no monitoramento exatamente entre a leitura anterior e a atual. Copie as datas e a \"Energia Injetada\" do quadro de leitura do medidor."
+                : "Opcional. Datas do quadro de leitura do medidor."}
+            </p>
+            <div className="space-y-1">
+              <Label htmlFor="lm-leit-ant" className="text-xs">
+                Leitura anterior{exigeLeituras && " *"}
+              </Label>
+              <Input
+                id="lm-leit-ant"
+                type="date"
+                value={leituraAnterior}
+                onChange={(e) => setLeituraAnterior(e.target.value)}
+                className="h-8"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="lm-leit-atu" className="text-xs">
+                Leitura atual{exigeLeituras && " *"}
+              </Label>
+              <Input
+                id="lm-leit-atu"
+                type="date"
+                value={leituraAtual}
+                onChange={(e) => setLeituraAtual(e.target.value)}
+                className="h-8"
+              />
+            </div>
+            {campo(
+              "injetadaMedidorKwh",
+              `Energia injetada no medidor (kWh)${exigeLeituras ? " *" : ""}`,
+              "Do quadro de leitura (não das linhas de crédito). Não entra na soma.",
+            )}
+            {(leituraAnterior || leituraAtual || exigeLeituras) && problemasLeitura.length > 0 && (
+              <ul className="col-span-full list-disc pl-5 text-[11px] text-red-700 dark:text-red-300">
+                {problemasLeitura.map((p) => (
+                  <li key={p}>{p}</li>
+                ))}
+              </ul>
+            )}
 
             {secao("Consumo")}
             <p className="col-span-full -mt-1 text-[11px] text-muted-foreground">

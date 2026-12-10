@@ -15,6 +15,7 @@
  * Fallback (sem essas datas): 1º dia do mês de referência → último dia.
  */
 
+import { regraCobraInstantaneo } from "@/lib/billing-calculator";
 import { prisma } from "@/lib/prisma";
 import { getRangeTotal as froniusRangeTotal } from "@/lib/fronius";
 import { getRangeTotal as huaweiRangeTotal } from "@/lib/huawei";
@@ -91,6 +92,7 @@ export async function syncGeracaoInversorForBill(
     select: {
       id: true,
       plantId: true,
+      consumerUnit: { select: { plantId: true, regraRemuneracao: true } },
       anoReferencia: true,
       mesReferencia: true,
       dataLeituraAnterior: true,
@@ -119,7 +121,16 @@ export async function syncGeracaoInversorForBill(
     };
   }
 
-  if (!bill.plantId) {
+  // Fatura de CLIENTE nasce sem plantId (bug de 01/12: fatura do cliente não
+  // pode virar fatura da usina). Na regra que cobra o instantâneo a usina está
+  // no telhado do próprio cliente — a geração vem da usina da UC.
+  const plantId =
+    bill.plantId ??
+    (regraCobraInstantaneo(bill.consumerUnit?.regraRemuneracao)
+      ? bill.consumerUnit?.plantId ?? null
+      : null);
+
+  if (!plantId) {
     return {
       billId,
       geracaoInversorKwh: null,
@@ -131,7 +142,7 @@ export async function syncGeracaoInversorForBill(
 
   // Monitoring clients vinculados à Plant.
   const clients = await prisma.brasilSolarClient.findMany({
-    where: { plantId: bill.plantId, active: true },
+    where: { plantId, active: true },
     select: {
       id: true,
       plataformaMonitoramento: true,

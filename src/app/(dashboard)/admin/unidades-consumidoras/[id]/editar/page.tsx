@@ -312,7 +312,11 @@ export default function EditarUCPage() {
         <UcBills
           consumerUnitId={id}
           refreshKey={billsRefreshKey}
-          lancamentoManual={{ bloqueio: bloqueioLancamento }}
+          lancamentoManual={{
+            bloqueio: bloqueioLancamento,
+            // Regra que cobra o instantâneo: datas de leitura obrigatórias.
+            exigeLeituras: initialData.regraRemuneracao === "DESC_COMPENSADA_INSTANTEO",
+          }}
         />
       </div>
 

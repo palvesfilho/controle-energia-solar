@@ -35,6 +35,7 @@ import {
   faturaManualEditavel,
 } from "@/lib/fatura-lancamento-manual-server";
 import { syncInvestorPayablesFromBill } from "@/lib/investor-payables";
+import { regraCobraInstantaneo } from "@/lib/billing-calculator";
 import {
   FONTE_LANCAMENTO_MANUAL,
   TOLERANCIA_SOMA,
@@ -64,7 +65,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   const uc = await prisma.consumerUnit.findUnique({
     where: { id },
-    select: { id: true, codigoUc: true, origem: true, grupo: true, modalidadeTarifaria: true },
+    select: {
+      id: true,
+      codigoUc: true,
+      origem: true,
+      grupo: true,
+      modalidadeTarifaria: true,
+      regraRemuneracao: true,
+    },
   });
   if (!uc) return NextResponse.json({ error: "UC não encontrada" }, { status: 404 });
   const motivo = motivoNaoPodeLancar(uc);
@@ -96,7 +104,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   } catch {
     return NextResponse.json({ error: "Dados da fatura inválidos" }, { status: 400 });
   }
-  const erros = validarLancamento(dados);
+  // Regra que cobra o instantâneo: sem as datas de leitura a geração do
+  // inversor seria buscada no mês civil, não no período da fatura.
+  const erros = validarLancamento(dados, regraCobraInstantaneo(uc.regraRemuneracao));
   if (erros.length) return NextResponse.json({ error: erros.join(" "), erros }, { status: 400 });
 
   const soma = conferirSoma(dados);

@@ -25,6 +25,7 @@
  * e qualquer tela que leia a fatura veem a mesma coisa que veriam num PDF.
  */
 import { isOrigemBrasilSolar } from "@/lib/uc-origem";
+import { parseDateOnlyISO } from "@/lib/date-only";
 
 /** `ConsumerBill.fonteConsulta` da fatura digitada. */
 export const FONTE_LANCAMENTO_MANUAL = "LANCAMENTO_MANUAL";
@@ -80,6 +81,18 @@ export interface LancamentoManualInput {
 
   saldoCreditosKwh?: number | null;
 
+  /**
+   * Datas de leitura (AAAA-MM-DD) e a "Energia Injetada" do quadro do MEDIDOR
+   * (kWh). Obrigatórias quando a regra da UC cobra o consumo INSTANTÂNEO
+   * (DESC_COMPENSADA_INSTANTEO): a geração do inversor é buscada no
+   * monitoramento exatamente entre as duas leituras, e instantâneo = geração −
+   * injetada no medidor. Sem as datas o sistema caía no mês civil, que não é o
+   * período da fatura (pedido do Paulo, 10/12/2026).
+   */
+  dataLeituraAnterior?: string | null;
+  dataLeituraAtual?: string | null;
+  injetadaMedidorKwh?: number | null;
+
   /** Quem lançou viu a diferença na soma e confirma assim mesmo. */
   aceitarDiferenca?: boolean;
 }
@@ -133,9 +146,42 @@ export function conferirSoma(i: LancamentoManualInput): { somaItens: number; dif
   return { somaItens, diferenca: r2(v(i.valorTotal) - somaItens) };
 }
 
-/** Erros de preenchimento (campo faltando, data inválida). Lista vazia = ok. */
-export function validarLancamento(i: LancamentoManualInput): string[] {
+/** Maior período de leitura aceito — fatura mensal tem ~27 a ~35 dias. */
+export const MAX_DIAS_LEITURA = 45;
+
+const reData = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Confere as datas de leitura. `exige` = a regra da UC cobra o instantâneo.
+ * Sem exigência, datas vazias passam; preenchidas, têm de fazer sentido.
+ */
+export function errosLeitura(i: LancamentoManualInput, exige: boolean): string[] {
   const erros: string[] = [];
+  const ant = i.dataLeituraAnterior?.trim() || "";
+  const atu = i.dataLeituraAtual?.trim() || "";
+  if (exige) {
+    if (!ant) erros.push("Data da leitura anterior: obrigatória para cobrar o consumo instantâneo.");
+    if (!atu) erros.push("Data da leitura atual: obrigatória para cobrar o consumo instantâneo.");
+    if (i.injetadaMedidorKwh == null || !Number.isFinite(i.injetadaMedidorKwh)) {
+      erros.push("Energia injetada no medidor (kWh): obrigatória para cobrar o consumo instantâneo (use 0 se não houver).");
+    }
+  }
+  if (ant && !reData.test(ant)) erros.push("Data da leitura anterior inválida.");
+  if (atu && !reData.test(atu)) erros.push("Data da leitura atual inválida.");
+  if (!!ant !== !!atu && !exige) erros.push("Preencha as duas datas de leitura (anterior e atual), ou nenhuma.");
+  if (ant && atu && reData.test(ant) && reData.test(atu)) {
+    const dias = (Date.parse(atu) - Date.parse(ant)) / 86_400_000;
+    if (!(dias > 0)) erros.push("A leitura atual tem de ser depois da leitura anterior.");
+    else if (dias > MAX_DIAS_LEITURA) {
+      erros.push(`Período de leitura de ${dias} dias — confira as datas (fatura mensal tem até ~35 dias).`);
+    }
+  }
+  return erros;
+}
+
+/** Erros de preenchimento (campo faltando, data inválida). Lista vazia = ok. */
+export function validarLancamento(i: LancamentoManualInput, exigeLeituras = false): string[] {
+  const erros: string[] = [...errosLeitura(i, exigeLeituras)];
   if (!Number.isInteger(i.ano) || i.ano < 2020 || i.ano > 2100) erros.push("Ano de referência inválido.");
   if (!Number.isInteger(i.mes) || i.mes < 1 || i.mes > 12) erros.push("Mês de referência inválido.");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(i.vencimento ?? "") || Number.isNaN(Date.parse(i.vencimento))) {
@@ -220,6 +266,11 @@ export function camposDaFatura(i: LancamentoManualInput) {
     ajusteSaldoCredito: neg(i.ajusteSaldoCredito),
     devolPagamentoIndevido: neg(i.devolPagamentoIndevido),
     iluminacaoPublicaCip: pos(i.iluminacaoPublicaCip),
+
+    dataLeituraAnterior: parseDateOnlyISO(i.dataLeituraAnterior?.trim() || null),
+    dataLeituraAtual: parseDateOnlyISO(i.dataLeituraAtual?.trim() || null),
+    energiaInjetadaMedidorKwh:
+      i.injetadaMedidorKwh != null && Number.isFinite(i.injetadaMedidorKwh) ? v(i.injetadaMedidorKwh) : null,
   };
 }
 
@@ -228,10 +279,14 @@ export function resumoParaConferencia(i: LancamentoManualInput): { rotulo: strin
   const brl = (n: number | null | undefined) =>
     v(n).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
   const kwh = (n: number | null | undefined) => `${v(n).toLocaleString("pt-BR")} kWh`;
+  const br = (iso: string) => iso.split("-").reverse().join("/");
   const [a, m, d] = i.vencimento.split("-");
   const linhas: { rotulo: string; valor: string }[] = [
     { rotulo: "Vencimento", valor: `${d}/${m}/${a}` },
     { rotulo: "Total da fatura", valor: brl(i.valorTotal) },
+    ...(i.dataLeituraAnterior && i.dataLeituraAtual
+      ? [{ rotulo: "Período de leitura", valor: `${br(i.dataLeituraAnterior)} a ${br(i.dataLeituraAtual)}` }]
+      : []),
     { rotulo: "Consumo", valor: kwh(i.consumoKwh) },
     { rotulo: "Consumo TE", valor: brl(i.consumoTeValor) },
     { rotulo: "Consumo TUSD", valor: brl(i.consumoTusdValor) },
@@ -252,6 +307,7 @@ export function resumoParaConferencia(i: LancamentoManualInput): { rotulo: strin
     [i.outrosAcrescimos, "Juros, multa, parcelamento e outros", brl],
     [i.outrosCreditos, "Outros créditos (−)", brl],
     [i.saldoCreditosKwh, "Saldo de créditos", kwh],
+    [i.injetadaMedidorKwh, "Energia injetada no medidor", kwh],
   ];
   for (const [n, rotulo, fmt] of opc) if (v(n) > 0) linhas.push({ rotulo, valor: fmt(n) });
   return linhas;

@@ -59,9 +59,11 @@ function AcoesLancamentoManual({
   consumerUnitId,
   bill,
   onMudou,
+  exigeLeituras,
 }: {
   consumerUnitId: string;
   bill: Bill;
+  exigeLeituras?: boolean;
   onMudou: () => void;
 }) {
   const [confirmando, setConfirmando] = useState(false);
@@ -98,6 +100,7 @@ function AcoesLancamentoManual({
         consumerUnitId={consumerUnitId}
         bloqueio={null}
         edicao={edicao}
+        exigeLeituras={exigeLeituras}
         onSalvo={onMudou}
       />
       <button
@@ -157,7 +160,7 @@ type UcBillsProps =
        * = por que esta UC não pode (Grupo A, Brasil Solar…); null = pode.
        * Ausente = botão não aparece.
        */
-      lancamentoManual?: { bloqueio: string | null };
+      lancamentoManual?: { bloqueio: string | null; exigeLeituras?: boolean };
     }
   | { proprietarioId: string; consumerUnitId?: never; refreshKey?: number; lancamentoManual?: never };
 
@@ -229,6 +232,7 @@ export function UcBills(props: UcBillsProps) {
               <LancarFaturaManualDialog
                 consumerUnitId={consumerUnitId}
                 bloqueio={lancamentoManual.bloqueio}
+                exigeLeituras={lancamentoManual.exigeLeituras}
                 onSalvo={() => setInternalRefresh((k) => k + 1)}
               />
             )}
@@ -266,6 +270,9 @@ export function UcBills(props: UcBillsProps) {
                     key={g.consumerUnitId}
                     grupo={g}
                     agrupar={agrupar}
+                    exigeLeituras={
+                      g.consumerUnitId === consumerUnitId && !!lancamentoManual?.exigeLeituras
+                    }
                     onMudou={() => setInternalRefresh((k) => k + 1)}
                   />
                 ))}
@@ -282,10 +289,12 @@ function UcGrupo({
   grupo,
   agrupar,
   onMudou,
+  exigeLeituras,
 }: {
   grupo: Grupo;
   agrupar: boolean;
   onMudou: () => void;
+  exigeLeituras?: boolean;
 }) {
   return (
     <>
@@ -388,6 +397,7 @@ function UcGrupo({
               consumerUnitId={grupo.consumerUnitId}
               bill={bill}
               onMudou={onMudou}
+              exigeLeituras={exigeLeituras}
             />
           </TableCell>
         </TableRow>
