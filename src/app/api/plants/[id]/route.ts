@@ -215,7 +215,8 @@ export async function PUT(
         Boolean,
       ) as string[];
       const geradoras = codigos.length
-        ? await prisma.consumerUnit.findMany({
+        ? // origem-ok: só acha a UC GERADORA desta usina pelo código p/ recalcular a cobrança; nenhuma UC é listada
+          await prisma.consumerUnit.findMany({
             where: { plantId: id, codigoUc: { in: codigos } },
             select: { id: true },
           })

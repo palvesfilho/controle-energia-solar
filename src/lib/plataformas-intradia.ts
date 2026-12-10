@@ -11,7 +11,8 @@ export type PlataformaIntradia =
   | "SOLAREDGE"
   | "FRONIUS"
   | "HUAWEI"
-  | "GROWATT";
+  | "GROWATT"
+  | "SOLIS";
 
 export const PLATAFORMAS_INTRADIA: PlataformaIntradia[] = [
   "SUNGROW",
@@ -19,6 +20,7 @@ export const PLATAFORMAS_INTRADIA: PlataformaIntradia[] = [
   "FRONIUS",
   "HUAWEI",
   "GROWATT",
+  "SOLIS",
 ];
 
 export function temCurvaIntradiaria(

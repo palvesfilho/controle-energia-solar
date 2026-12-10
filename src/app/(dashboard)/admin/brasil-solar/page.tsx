@@ -42,6 +42,7 @@ const PORTAIS = [
   { endpoint: "sync-solaredge", nome: "SolarEdge" },
   { endpoint: "sync-weg", nome: "WEG" },
   { endpoint: "sync-growatt", nome: "Growatt" },
+  { endpoint: "sync-solis", nome: "Solis" },
 ] as const;
 
 interface BrasilSolarClient {

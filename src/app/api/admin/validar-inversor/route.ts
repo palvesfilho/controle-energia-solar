@@ -9,6 +9,7 @@ import { getMonthlyTotal as huaweiMonthlyTotal } from "@/lib/huawei";
 import { getMonthlyTotal as sungrowMonthlyTotal } from "@/lib/sungrow";
 import { getMonthlyTotal as solaredgeMonthlyTotal } from "@/lib/solaredge";
 import { getMonthlyTotal as growattMonthlyTotal } from "@/lib/growatt";
+import { getMonthlyTotal as solisMonthlyTotal } from "@/lib/solis";
 
 export const runtime = "nodejs";
 
@@ -94,6 +95,8 @@ export async function POST(req: NextRequest) {
       }
     } else if (platform === "GROWATT") {
       inversor = await growattMonthlyTotal(client.monitoramentoPlantId, anoReferencia, mesReferencia);
+    } else if (platform === "SOLIS") {
+      inversor = await solisMonthlyTotal(client.monitoramentoPlantId, anoReferencia, mesReferencia);
     } else {
       inversorError = `Plataforma '${platform}' não suportada`;
     }

@@ -13,6 +13,7 @@ import { getRangeTotal as huaweiRangeTotal } from "@/lib/huawei";
 // Ver PLATAFORMAS_SEM_FALLBACK_AO_VIVO abaixo.
 import { getRangeTotal as solaredgeRangeTotal } from "@/lib/solaredge";
 import { getRangeTotal as growattRangeTotal } from "@/lib/growatt";
+import { getRangeTotal as solisRangeTotal } from "@/lib/solis";
 import { getRelatorioParametros } from "@/lib/app-settings";
 import { ehDiaSemDado } from "@/lib/dia-sem-dado";
 import { formatCodigoUc, normalizeCodigoUc, whereCodigoUc } from "@/lib/uc-codigo";
@@ -1161,6 +1162,8 @@ async function sumGenerationForPeriod(
           limiteMs,
           "Growatt",
         );
+      } else if (platform === "SOLIS") {
+        r = await comTimeout(solisRangeTotal(c.monitoramentoPlantId, inicio, fim), limiteMs, "Solis");
       } else {
         erros.push(`${c.id}: plataforma '${platform}' não suportada`);
         continue;

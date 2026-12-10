@@ -36,6 +36,7 @@ import { prisma } from "@/lib/prisma";
 import { dentroDaJanelaSolar, JANELA_SOLAR_UTC } from "@/lib/janela-solar";
 import { sungrowFetch } from "@/lib/sungrow";
 import { tokenDaPlanta } from "@/lib/growatt";
+import { getPowerCurve as solisCurva, getDailyGeneration as solisDiario } from "@/lib/solis";
 
 // A lista mora em `lib/plataformas-intradia` (sem prisma/crypto) pra que a tela
 // também possa consultá-la. Reexportada aqui porque todo o coletor já a importa
@@ -1132,6 +1133,84 @@ async function coletarGrowatt(
 }
 
 // ============================================================
+// Adapter: SOLIS
+// ============================================================
+
+/**
+ * SolisCloud: `stationDay` dá a curva de ~5 min (potência), `stationMonth` dá o
+ * kWh oficial de cada dia. O kWh oficial vai em `energiaDiaWh` do slot mais
+ * novo do dia — o fechamento usa o CONTADOR quando ele existe (ver
+ * intraday-generation), então o total do dia é o da Solis, não a integral.
+ * Frota pequena (6 em 10/12/26): sequencial, a fila do adapter dá o ritmo.
+ */
+async function coletarSolis(
+  usinas: UsinaAlvo[],
+  janela: { inicio: Date; fim: Date },
+  resumo: ResumoPlataforma,
+): Promise<SlotAmostra[]> {
+  if (usinas.length === 0) return [];
+  if (!process.env.SOLIS_KEY_ID || !process.env.SOLIS_KEY_SECRET) {
+    resumo.erros.push("SOLIS_KEY_ID / SOLIS_KEY_SECRET não configurados");
+    return [];
+  }
+
+  const dias = datasBrtDaJanela(janela);
+  const consolidado = new Map<string, { s: SlotAmostra; soma: number; n: number }>();
+  const comDado = new Set<string>();
+
+  for (const u of usinas) {
+    for (const dia of dias) {
+      try {
+        resumo.chamadas++;
+        const pontos = await solisCurva(u.plantId, dia);
+        let maisNovo: SlotAmostra | null = null;
+        for (const p of pontos) {
+          if (p.t < janela.inicio || p.t >= janela.fim) continue;
+          const slotInicio = alinharSlot(p.t);
+          const chave = `${u.plantId}|${slotInicio.getTime()}`;
+          const cur = consolidado.get(chave) ?? {
+            s: {
+              clientId: u.id,
+              psKey: `SL:${u.plantId}`,
+              slotInicio,
+              potenciaMediaW: null,
+              energiaDiaWh: null,
+              energiaLifetimeWh: null,
+            },
+            soma: 0,
+            n: 0,
+          };
+          cur.soma += p.potenciaW;
+          cur.n += 1;
+          cur.s.potenciaMediaW = cur.soma / cur.n;
+          consolidado.set(chave, cur);
+          comDado.add(u.id);
+          if (!maisNovo || slotInicio > maisNovo.slotInicio) maisNovo = cur.s;
+        }
+
+        // kWh oficial do dia no slot mais novo. Falhar aqui não derruba a
+        // curva: o fechamento cai na integral, que bate a ~1% (medido 10/12/26).
+        if (maisNovo) {
+          try {
+            resumo.chamadas++;
+            const [y, m, d] = dia.split("-").map(Number);
+            const doDia = (await solisDiario(u.plantId, y, m)).find((x) => x.day === d);
+            if (doDia && doDia.energyKwh > 0) maisNovo.energiaDiaWh = doDia.energyKwh * 1000;
+          } catch (e) {
+            resumo.erros.push(`${u.nome} (${dia}) kWh do dia: ${msg(e)}`);
+          }
+        }
+      } catch (e) {
+        resumo.erros.push(`${u.nome} (${dia}): ${msg(e)}`);
+      }
+    }
+  }
+
+  resumo.usinasComDado = comDado.size;
+  return [...consolidado.values()].map((c) => c.s);
+}
+
+// ============================================================
 // Orquestração
 // ============================================================
 
@@ -1148,6 +1227,7 @@ const ADAPTERS: Record<
   FRONIUS: coletarFronius,
   HUAWEI: coletarHuawei,
   GROWATT: coletarGrowatt,
+  SOLIS: coletarSolis,
 };
 
 export interface OpcoesColeta {

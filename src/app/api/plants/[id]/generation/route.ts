@@ -8,8 +8,9 @@ import { getDailyGeneration as huaweiDaily, getMonthlyGeneration as huaweiMonthl
 import { getDailyGeneration as sungrowDaily, getMonthlyGeneration as sungrowMonthly } from "@/lib/sungrow";
 import { getDailyGeneration as solaredgeDaily, getMonthlyGeneration as solaredgeMonthly } from "@/lib/solaredge";
 import { getDailyGeneration as growattDaily, getMonthlyGeneration as growattMonthly } from "@/lib/growatt";
+import { getDailyGeneration as solisDaily, getMonthlyGeneration as solisMonthly } from "@/lib/solis";
 
-type Platform = "FRONIUS" | "HUAWEI" | "SUNGROW" | "SOLAREDGE" | "GROWATT";
+type Platform = "FRONIUS" | "HUAWEI" | "SUNGROW" | "SOLAREDGE" | "GROWATT" | "SOLIS";
 
 interface Inverter {
   id: string;
@@ -38,6 +39,9 @@ async function dailyForInverter(inv: Inverter, ano: number, mes: number): Promis
     } else if (inv.platform === "GROWATT") {
       const r = await growattDaily(inv.monitoringId, ano, mes);
       r.forEach((d) => map.set(d.day, (map.get(d.day) ?? 0) + d.energyKwh));
+    } else if (inv.platform === "SOLIS") {
+      const r = await solisDaily(inv.monitoringId, ano, mes);
+      r.forEach((d) => map.set(d.day, (map.get(d.day) ?? 0) + d.energyKwh));
     }
   } catch {
     // silencia erros de rede/plataforma; a soma agregada continua
@@ -65,6 +69,9 @@ async function monthlyForInverter(inv: Inverter, ano: number): Promise<Map<numbe
       }
     } else if (inv.platform === "GROWATT") {
       const r = await growattMonthly(inv.monitoringId, ano);
+      r.forEach((m) => map.set(m.month, (map.get(m.month) ?? 0) + m.totalKwh));
+    } else if (inv.platform === "SOLIS") {
+      const r = await solisMonthly(inv.monitoringId, ano);
       r.forEach((m) => map.set(m.month, (map.get(m.month) ?? 0) + m.totalKwh));
     }
   } catch {
@@ -123,7 +130,7 @@ export async function GET(
     // GROWATT ficou de fora quando o adapter entrou: os ramos GROWATT acima
     // existiam mas este filtro os matava antes, e o gráfico respondia
     // "SEM_INVERSOR" para toda usina Growatt.
-    .filter((i) => ["FRONIUS", "HUAWEI", "SUNGROW", "SOLAREDGE", "GROWATT"].includes(i.platform));
+    .filter((i) => ["FRONIUS", "HUAWEI", "SUNGROW", "SOLAREDGE", "GROWATT", "SOLIS"].includes(i.platform));
 
   if (inverters.length === 0) {
     return NextResponse.json({ data: [], empty: true, reason: "SEM_INVERSOR" });

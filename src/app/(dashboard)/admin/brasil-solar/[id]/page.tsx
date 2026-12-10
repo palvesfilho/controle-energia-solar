@@ -182,6 +182,7 @@ export default function ClientDetailPage() {
       SUNGROW: `/api/brasil-solar/${id}/sungrow-sync`,
       SOLAREDGE: `/api/brasil-solar/${id}/solaredge-sync`,
       GROWATT: `/api/brasil-solar/${id}/growatt-sync`,
+      SOLIS: `/api/brasil-solar/${id}/solis-sync`,
     };
     let syncUrl = platform ? syncUrlMap[platform] ?? null : null;
     if (syncUrl && opts?.fullHistory && platform === "SUNGROW") {
@@ -225,7 +226,7 @@ export default function ClientDetailPage() {
 
   // Precisa casar com o syncUrlMap acima: uma plataforma listada aqui sem rota
   // de sync deixa o botão aparecer e não fazer nada.
-  const supportedPlatforms = ["FRONIUS", "HUAWEI", "SUNGROW", "SOLAREDGE", "GROWATT"];
+  const supportedPlatforms = ["FRONIUS", "HUAWEI", "SUNGROW", "SOLAREDGE", "GROWATT", "SOLIS"];
 
   useEffect(() => {
     fetchClient().then((data) => {

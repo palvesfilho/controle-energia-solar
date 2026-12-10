@@ -23,6 +23,10 @@ import {
   getMonthlyTotal as growattMonthlyTotal,
   getRangeTotal as growattRangeTotal,
 } from "@/lib/growatt";
+import {
+  getMonthlyTotal as solisMonthlyTotal,
+  getRangeTotal as solisRangeTotal,
+} from "@/lib/solis";
 
 const TOLERANCE_PCT = 2;
 
@@ -155,6 +159,12 @@ export async function GET(
           const r = janelaFonte === "CICLO_LEITURA"
             ? await growattRangeTotal(c.monitoramentoPlantId, janelaInicio!, janelaFim!)
             : await growattMonthlyTotal(c.monitoramentoPlantId, ano, mes);
+          return { ...baseInfo, totalKwh: r.totalKwh, days: r.days, error: null as string | null };
+        }
+        if (platform === "SOLIS") {
+          const r = janelaFonte === "CICLO_LEITURA"
+            ? await solisRangeTotal(c.monitoramentoPlantId, janelaInicio!, janelaFim!)
+            : await solisMonthlyTotal(c.monitoramentoPlantId, ano, mes);
           return { ...baseInfo, totalKwh: r.totalKwh, days: r.days, error: null as string | null };
         }
         return { ...baseInfo, totalKwh: null, days: null, error: `Plataforma '${platform}' não suportada` };

@@ -23,6 +23,10 @@ import {
   getDailyGenerationBatch as getGrowattDailyBatch,
   getPlantStatusBatch as getGrowattStatusBatch,
 } from "@/lib/growatt";
+import {
+  getDailyGenerationBatch as getSolisDailyBatch,
+  getPlantStatusBatch as getSolisStatusBatch,
+} from "@/lib/solis";
 import { esperadaDoDiaDaUsina, performanceRatioMesAtual } from "@/lib/geracao-esperada";
 import { diaDoMesUTC } from "@/lib/date-only";
 import { PLATAFORMAS_INTRADIA, type PlataformaIntradia } from "@/lib/plataformas-intradia";
@@ -124,6 +128,15 @@ async function fetchDailyCurrentMonth(
         ]),
       );
     }
+    case "SOLIS": {
+      const raw = await getSolisDailyBatch(plantIds, year, month);
+      return new Map(
+        Array.from(raw.entries()).map(([id, days]) => [
+          id,
+          days.map((d) => ({ day: d.day, energyKwh: d.energyKwh })),
+        ]),
+      );
+    }
   }
 }
 
@@ -153,6 +166,10 @@ async function fetchStatus(
     }
     case "GROWATT": {
       const raw = await getGrowattStatusBatch(plantIds);
+      return new Map(Array.from(raw.entries()).map(([id, s]) => [id, { isOnline: s.isOnline }]));
+    }
+    case "SOLIS": {
+      const raw = await getSolisStatusBatch(plantIds);
       return new Map(Array.from(raw.entries()).map(([id, s]) => [id, { isOnline: s.isOnline }]));
     }
   }
