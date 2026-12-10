@@ -11,7 +11,7 @@
 import { prisma } from "@/lib/prisma";
 import { getPayment, getIdentificationField, getPixQrCode } from "@/lib/asaas";
 import { computarAcumulados } from "@/lib/acumulados";
-import { resolverCustoSemDesconto } from "@/lib/billing-calculator";
+import { clientePagaRgeDireto as regraClientePagaRgeDireto, resolverCustoSemDesconto } from "@/lib/billing-calculator";
 import { percentCobradoParaDesconto } from "@/lib/crm-desconto";
 
 export interface DemonstrativoFaturaBoleto {
@@ -256,7 +256,8 @@ export async function loadDemonstrativoFaturaData(
   // DOIS boletos (RGE + Associação) e o card mostrava só o nosso — parecia que
   // o custo do mês era só esse. Na FAT_UNICA o nosso boleto JÁ inclui a conta
   // da RGE (repasse do valorTotal), então ali não se soma de novo.
-  const clientePagaRgeDireto = uc.regraRemuneracao === "PERCENTUAL_SOBRE_COMPENSADO";
+  // Vale também para DESC_COMPENSADA_INSTANTEO (cliente paga a RGE direto).
+  const clientePagaRgeDireto = regraClientePagaRgeDireto(uc.regraRemuneracao);
   const custoEnergiaComDesconto =
     (billing.valorCobranca ?? 0) + (clientePagaRgeDireto ? valorTotalRge : 0);
   // Regras com multiplicador de exibição (ex.: DIMARZARI) mostram o "sem
@@ -294,7 +295,7 @@ export async function loadDemonstrativoFaturaData(
   // teria pago as duas requisições para depois jogar o resultado fora.
   if (!opts.semBoletos) {
 
-    if (uc.regraRemuneracao === "PERCENTUAL_SOBRE_COMPENSADO" && billMes?.codigoBarras) {
+    if (clientePagaRgeDireto && billMes?.codigoBarras) {
       const digits = billMes.codigoBarras.replace(/\D/g, "") || null;
       let png: string | null = null;
       if (digits) {

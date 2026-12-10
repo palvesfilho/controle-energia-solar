@@ -105,6 +105,9 @@ export async function PUT(
       ...(body.percentBandeira !== undefined && {
         percentBandeira: body.percentBandeira ? Number(body.percentBandeira) : null,
       }),
+      ...(body.percentInstantaneo !== undefined && {
+        percentInstantaneo: body.percentInstantaneo ? Number(body.percentInstantaneo) : null,
+      }),
       ...(body.regraVencimento !== undefined && { regraVencimento: body.regraVencimento || null }),
       ...(body.valorVencimento !== undefined && {
         valorVencimento: body.valorVencimento ? Number(body.valorVencimento) : null,

@@ -45,6 +45,7 @@ export interface UCFormData {
   pagadorFaturaEnergia: string;
   percentCompensado: string;
   percentBandeira: string;
+  percentInstantaneo: string;
   regraVencimento: string;
   valorVencimento: string;
   statusContrato: string;
@@ -81,6 +82,7 @@ export const EMPTY_UC_FORM: UCFormData = {
   pagadorFaturaEnergia: "GESTORA",
   percentCompensado: "",
   percentBandeira: "",
+  percentInstantaneo: "",
   regraVencimento: "",
   valorVencimento: "",
   statusContrato: "Ativo",
@@ -140,7 +142,11 @@ export const REGRAS_REMUNERACAO: { value: string; label: string; calcula: boolea
     calcula: true,
   },
   { value: "PERCENTUAL_SOBRE_COMPENSADO", label: "Percentual Sobre Compensado", calcula: true },
-  { value: "DESC_COMPENSADA", label: "Desconto sobre Energia Compensada", calcula: false },
+  {
+    value: "DESC_COMPENSADA_INSTANTEO",
+    label: "Desconto sobre Compensada + Instantâneo",
+    calcula: true,
+  },
   {
     value: "DESC_FATURA_COMPENSADA_DOMMO",
     label: "Desconto sobre Fatura Compensada DOMMO",
@@ -319,6 +325,11 @@ export function UCForm({
       ...form,
       percentCompensado: percentInputToDb(form.percentCompensado),
       percentBandeira: percentInputToDb(form.percentBandeira),
+      // Só faz sentido na DESC_COMPENSADA_INSTANTEO; nas outras regras zera.
+      percentInstantaneo:
+        form.regraRemuneracao === "DESC_COMPENSADA_INSTANTEO"
+          ? percentInputToDb(form.percentInstantaneo)
+          : "",
     });
   };
 
@@ -761,7 +772,11 @@ export function UCForm({
             </p>
           </div>
           <div className="space-y-2">
-            <Label htmlFor="percentCompensado">Desconto de Contrato (%)</Label>
+            <Label htmlFor="percentCompensado">
+              {form.regraRemuneracao === "DESC_COMPENSADA_INSTANTEO"
+                ? "Desconto de Contrato sobre o Compensado (%)"
+                : "Desconto de Contrato (%)"}
+            </Label>
             <div className="relative">
               <Input
                 id="percentCompensado"
@@ -798,6 +813,30 @@ export function UCForm({
               </span>
             </div>
           </div>
+          {form.regraRemuneracao === "DESC_COMPENSADA_INSTANTEO" && (
+            <div className="space-y-2">
+              <Label htmlFor="percentInstantaneo">Desconto de Contrato sobre o Instantâneo (%)</Label>
+              <div className="relative">
+                <Input
+                  id="percentInstantaneo"
+                  type="number"
+                  step="0.01"
+                  min={0}
+                  max={100}
+                  value={form.percentInstantaneo}
+                  onChange={(e) => update("percentInstantaneo", e.target.value)}
+                  placeholder="80"
+                  className="pr-7"
+                />
+                <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-muted-foreground">
+                  %
+                </span>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Energia gerada e consumida na hora. Vazio = usa o percentual do compensado.
+              </p>
+            </div>
+          )}
           <div className="space-y-2">
             <Label htmlFor="regraVencimento">Regra de Vencimento</Label>
             <select

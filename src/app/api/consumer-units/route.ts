@@ -186,6 +186,7 @@ export async function POST(req: NextRequest) {
       pagadorFaturaEnergia: body.pagadorFaturaEnergia || "GESTORA",
       percentCompensado: body.percentCompensado ? Number(body.percentCompensado) : null,
       percentBandeira: body.percentBandeira ? Number(body.percentBandeira) : null,
+      percentInstantaneo: body.percentInstantaneo ? Number(body.percentInstantaneo) : null,
       regraVencimento: body.regraVencimento || null,
       valorVencimento: body.valorVencimento ? Number(body.valorVencimento) : null,
       statusContrato: body.statusContrato || null,

@@ -221,6 +221,7 @@ export const SELECT_BILL_DOMMO = {
       regraRemuneracao: true,
       percentCompensado: true,
       percentBandeira: true,
+      percentInstantaneo: true,
       plant: {
         select: {
           numeroUsina: true,
@@ -260,6 +261,7 @@ export interface BillParaDommo {
     regraRemuneracao: string | null;
     percentCompensado: number | null;
     percentBandeira: number | null;
+    percentInstantaneo: number | null;
     plant: {
       numeroUsina: string | null;
       unidadeConsumidora: string | null;
@@ -332,6 +334,7 @@ export function apurarRemuneracaoDommo(
       regraRemuneracao: uc.regraRemuneracao,
       percentCompensado: uc.percentCompensado,
       percentBandeira: uc.percentBandeira,
+      percentInstantaneo: uc.percentInstantaneo,
       isGeradoraDescontado,
     },
   );

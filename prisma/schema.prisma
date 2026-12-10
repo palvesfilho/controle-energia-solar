@@ -580,6 +580,10 @@ model ConsumerUnit {
   // Quem lê isto para decidir caixa é a agenda (task PAGAR_FATURA).
   pagadorFaturaEnergia String  @default("GESTORA") @map("pagador_fatura_energia")
   percentBandeira      Float?  @map("percent_bandeira")
+  // % do CONSUMO INSTANTÂNEO (mesma convenção do percentCompensado: fração
+  // cobrada). Só a regra DESC_COMPENSADA_INSTANTEO usa — negociação pode ter
+  // um % no compensado e outro no instantâneo. Null = usa o percentCompensado.
+  percentInstantaneo   Float?  @map("percent_instantaneo")
   regraVencimento      String? @map("regra_vencimento")
   valorVencimento      Float?  @map("valor_vencimento")
 

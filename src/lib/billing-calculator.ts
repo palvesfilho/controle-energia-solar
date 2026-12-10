@@ -20,12 +20,28 @@
  *       igual ao FAT_UNICA, **sem** somar o valorTotal da RGE.
  *       (cliente paga a RGE direto; a gente cobra só o percentual)
  *
+ *   - DESC_COMPENSADA_INSTANTEO (pedido do Paulo, 10/12/2026):
+ *       cobrança = (compensadaNaPropriaUC + ajusteSaldo) × percentCompensado
+ *                + bandeiraCredito × percentBandeira
+ *                + consumoInstantâneo × preço kWh × percentInstantaneo (SEMPRE)
+ *       `percentInstantaneo` é o % próprio do instantâneo (cadastro da UC);
+ *       vazio → cai no percentCompensado, com aviso.
+ *                + |devolPagamentoIndevido|
+ *       Igual à PERCENTUAL_SOBRE_COMPENSADO (cliente paga a RGE direto), mas o
+ *       instantâneo entra pela REGRA DA UC — não depende de a usina estar em
+ *       USINA_CONSUMO_DESCONTADO. Pensada para a usina no telhado do cliente.
+ *       🔑 O compensado aqui é o da MESMA UC — linha "Energia Ativa Injetada"
+ *       SEM oUC/mUC (`energiaInjetadaPropria*`). Os créditos oUC/mUC (rateio
+ *       vindo de outra UC) NÃO entram nesta regra. Na UC do telhado a RGE não
+ *       lança oUC; exigir oUC deixava a cobrança inteira em branco (PRODUZA).
+ *       Substituiu a antiga DESC_COMPENSADA (nunca implementada, 0 UCs).
+ *
  * 💸 `devolPagamentoIndevido` entra ao FINAL da cobrança em TODAS as regras
  *    implementadas, inteiro e sem percentual: é dinheiro que a empresa já pagou
  *    à distribuidora e que ela está devolvendo na conta do cliente.
  *
- * Regras legadas (DESC_COMPENSADA, DESC_FATURA_COMPENSADA_DOMMO, etc.) retornam
- * null com mensagem "ainda não implementada".
+ * Regra legada DESC_FATURA_COMPENSADA_DOMMO retorna null com mensagem
+ * "ainda não implementada".
  */
 
 import { precoKwhSolar, type PrecoKwhInput } from "@/lib/preco-kwh";
@@ -34,7 +50,7 @@ export type RegraRemuneracao =
   | "FAT_UNICA_COMPENSADA_BANDEIRAS"
   | "FAT_UNICA_COMPENSADA_BANDEIRAS_DIMARZARI"
   | "PERCENTUAL_SOBRE_COMPENSADO"
-  | "DESC_COMPENSADA"
+  | "DESC_COMPENSADA_INSTANTEO"
   | "DESC_FATURA_COMPENSADA_DOMMO";
 
 // Herda de `PrecoKwhInput` os campos do posto FORA PONTA (Grupo A) — é o preço
@@ -81,6 +97,21 @@ export interface UnitInput {
   percentCompensado: number | null;
   percentBandeira: number | null;
   isGeradoraDescontado?: boolean;
+  /** % do instantâneo (fração cobrada). Só DESC_COMPENSADA_INSTANTEO usa. */
+  percentInstantaneo?: number | null;
+}
+
+/** Regras em que o consumo instantâneo SEMPRE entra na cobrança (independe da usina). */
+export function regraCobraInstantaneo(regra: string | null | undefined): boolean {
+  return regra === "DESC_COMPENSADA_INSTANTEO";
+}
+
+/**
+ * Regras em que o cliente paga a conta da RGE DIRETO à distribuidora — a nossa
+ * cobrança não repassa o valorTotal e o demonstrativo mostra o boleto da RGE.
+ */
+export function clientePagaRgeDireto(regra: string | null | undefined): boolean {
+  return regra === "PERCENTUAL_SOBRE_COMPENSADO" || regra === "DESC_COMPENSADA_INSTANTEO";
 }
 
 export interface CalcResultado {
@@ -132,8 +163,16 @@ function calcularPercentualSobreCompensadoBase(
 ): CalcResultado {
   const problemas: string[] = [];
 
-  if (bill.injetadaOucTeValor == null) problemas.push("Sem injetadaOucTeValor na fatura");
-  if (bill.injetadaOucTusdValor == null) problemas.push("Sem injetadaOucTusdValor na fatura");
+  // DESC_COMPENSADA_INSTANTEO cobra a compensação na PRÓPRIA UC, não o oUC.
+  const compensadoNaPropriaUc = regraNome === "DESC_COMPENSADA_INSTANTEO";
+
+  if (compensadoNaPropriaUc) {
+    if (bill.energiaInjetadaPropriaTeValor == null && bill.energiaInjetadaPropriaTusdValor == null)
+      problemas.push("Sem compensação na própria UC (Energia Ativa Injetada TE/TUSD) na fatura");
+  } else {
+    if (bill.injetadaOucTeValor == null) problemas.push("Sem injetadaOucTeValor na fatura");
+    if (bill.injetadaOucTusdValor == null) problemas.push("Sem injetadaOucTusdValor na fatura");
+  }
 
   const descontoContrato = unit.percentCompensado;
   if (descontoContrato == null) problemas.push("UC sem Desconto de Contrato cadastrado");
@@ -143,13 +182,20 @@ function calcularPercentualSobreCompensadoBase(
   // 1) Energia compensada — soma dos absolutos de TE e TUSD (linhas oUC = nossa usina).
   //    Os campos injetadaOuc* já vêm separados da geração própria (Lei 14.300)
   //    pelo parser; não precisa subtrair de novo aqui.
-  const energiaCompensadaValor =
-    bill.injetadaOucTeValor != null && bill.injetadaOucTusdValor != null
+  //    Em DESC_COMPENSADA_INSTANTEO: TE + TUSD da injeção PRÓPRIA (mesma UC),
+  //    em módulo — o sinal no banco é inconsistente entre faturas.
+  const energiaCompensadaValor = compensadoNaPropriaUc
+    ? bill.energiaInjetadaPropriaTeValor != null || bill.energiaInjetadaPropriaTusdValor != null
+      ? Math.abs(bill.energiaInjetadaPropriaTeValor ?? 0) +
+        Math.abs(bill.energiaInjetadaPropriaTusdValor ?? 0)
+      : null
+    : bill.injetadaOucTeValor != null && bill.injetadaOucTusdValor != null
       ? Math.abs(bill.injetadaOucTeValor) + Math.abs(bill.injetadaOucTusdValor)
       : null;
 
   // 1.5) Geração própria — exposta no detalhamento apenas pra auditoria.
-  //      NÃO entra na fórmula porque já foi separada nos campos oUC.
+  //      NÃO entra na fórmula porque já foi separada nos campos oUC — exceto
+  //      em DESC_COMPENSADA_INSTANTEO, onde ela É o compensado (passo 1).
   const geracaoPropriaTe = bill.energiaInjetadaPropriaTeValor;
   const geracaoPropriaTusd = bill.energiaInjetadaPropriaTusdValor;
   const geracaoPropriaValor =
@@ -185,7 +231,8 @@ function calcularPercentualSobreCompensadoBase(
       ? bandeiraCreditoValor * descontoBandeira
       : null;
 
-  // 5) Consumo instantâneo (só UC geradora em DESCONTADO).
+  // 5) Consumo instantâneo — UC geradora em DESCONTADO, ou regra da UC que o
+  //    cobra sempre (DESC_COMPENSADA_INSTANTEO).
   //    Preferimos a tarifa COM tributos (preço real que o cliente pagaria por
   //    aquele kWh se tivesse passado pela rede). Caímos no fallback da base
   //    sem impostos só quando os campos novos ainda não foram preenchidos
@@ -194,12 +241,14 @@ function calcularPercentualSobreCompensadoBase(
   //    decide é `precoKwhSolar` (lib/preco-kwh.ts), a regra única do sistema.
   let consumoInstantaneoValor: number | null = null;
   let parcelaInstantaneo: number | null = null;
-  if (unit.isGeradoraDescontado) {
+  if (unit.isGeradoraDescontado || regraCobraInstantaneo(unit.regraRemuneracao)) {
     const kwh = bill.consumoInstantaneoKwh;
     const preco = precoKwhSolar(bill);
     if (kwh == null) {
       problemas.push(
-        "UC geradora em DESCONTADO sem consumoInstantaneoKwh preenchido — cobrança ignora consumo instantâneo",
+        unit.isGeradoraDescontado
+          ? "UC geradora em DESCONTADO sem consumoInstantaneoKwh preenchido — cobrança ignora consumo instantâneo"
+          : "Sem consumo instantâneo (geração do inversor − injeção no medidor) — cobrança ignora o instantâneo",
       );
     } else if (preco.precoKwh == null) {
       problemas.push(
@@ -214,8 +263,20 @@ function calcularPercentualSobreCompensadoBase(
         );
       }
       consumoInstantaneoValor = kwh * preco.precoKwh;
-      if (descontoContrato != null) {
-        parcelaInstantaneo = consumoInstantaneoValor * descontoContrato;
+      // DESC_COMPENSADA_INSTANTEO tem % próprio do instantâneo; vazio → usa o
+      // do compensado e avisa. Geradora DESCONTADO segue no percentCompensado.
+      let descontoInstantaneo = descontoContrato;
+      if (regraCobraInstantaneo(unit.regraRemuneracao)) {
+        if (unit.percentInstantaneo != null) {
+          descontoInstantaneo = unit.percentInstantaneo;
+        } else {
+          problemas.push(
+            "UC sem Desconto sobre o Instantâneo cadastrado — usando o Desconto de Contrato do compensado",
+          );
+        }
+      }
+      if (descontoInstantaneo != null) {
+        parcelaInstantaneo = consumoInstantaneoValor * descontoInstantaneo;
       }
     }
   }
@@ -394,7 +455,14 @@ export function calcularValorCobrado(
         /* somarValorTotal */ false,
         "PERCENTUAL_SOBRE_COMPENSADO",
       );
-    case "DESC_COMPENSADA":
+    // Cliente paga a RGE direto (sem repasse do valorTotal) + instantâneo sempre.
+    case "DESC_COMPENSADA_INSTANTEO":
+      return calcularPercentualSobreCompensadoBase(
+        bill,
+        unit,
+        /* somarValorTotal */ false,
+        "DESC_COMPENSADA_INSTANTEO",
+      );
     case "DESC_FATURA_COMPENSADA_DOMMO":
       return notImplementedResult(
         unit.regraRemuneracao,

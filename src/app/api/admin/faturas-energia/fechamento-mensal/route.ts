@@ -99,6 +99,20 @@ export async function GET(req: NextRequest) {
         bandeiraVermelha2CreditoValor: true,
         ajusteSaldoCredito: true,
         devolPagamentoIndevido: true,
+        // Instantâneo + preço do kWh — usados pela DESC_COMPENSADA_INSTANTEO.
+        consumoInstantaneoKwh: true,
+        energiaInjetadaPropriaTeValor: true,
+        energiaInjetadaPropriaTusdValor: true,
+        tarifaTE: true,
+        tarifaTUSD: true,
+        tarifaTeComTributos: true,
+        tarifaTusdComTributos: true,
+        consumoTeForaPontaKwh: true,
+        consumoTeForaPontaValor: true,
+        consumoTusdForaPontaKwh: true,
+        consumoTusdForaPontaValor: true,
+        tarifaTeForaPonta: true,
+        tarifaTusdForaPonta: true,
         consumerUnit: { select: { codigoUc: true } },
       },
     }),
@@ -151,6 +165,7 @@ export async function GET(req: NextRequest) {
       regraRemuneracao: string | null;
       percentCompensado: number | null;
       percentBandeira: number | null;
+      percentInstantaneo?: number | null;
     } | null,
   ): FechamentoMensalRow {
     const calc = bill && unitForCalc
@@ -166,6 +181,19 @@ export async function GET(req: NextRequest) {
             // Sem isto a tela mostraria um valorCobrado menor que o cobrado de
             // fato pelo billing-populate — a devolução volta pro repasse.
             devolPagamentoIndevido: bill.devolPagamentoIndevido,
+            consumoInstantaneoKwh: bill.consumoInstantaneoKwh,
+            energiaInjetadaPropriaTeValor: bill.energiaInjetadaPropriaTeValor,
+            energiaInjetadaPropriaTusdValor: bill.energiaInjetadaPropriaTusdValor,
+            tarifaTE: bill.tarifaTE,
+            tarifaTUSD: bill.tarifaTUSD,
+            tarifaTeComTributos: bill.tarifaTeComTributos,
+            tarifaTusdComTributos: bill.tarifaTusdComTributos,
+            consumoTeForaPontaKwh: bill.consumoTeForaPontaKwh,
+            consumoTeForaPontaValor: bill.consumoTeForaPontaValor,
+            consumoTusdForaPontaKwh: bill.consumoTusdForaPontaKwh,
+            consumoTusdForaPontaValor: bill.consumoTusdForaPontaValor,
+            tarifaTeForaPonta: bill.tarifaTeForaPonta,
+            tarifaTusdForaPonta: bill.tarifaTusdForaPonta,
           },
           unitForCalc,
         )
@@ -265,6 +293,7 @@ export async function GET(req: NextRequest) {
         regraRemuneracao: uc.regraRemuneracao,
         percentCompensado: uc.percentCompensado,
         percentBandeira: uc.percentBandeira,
+        percentInstantaneo: uc.percentInstantaneo,
       },
     ),
   );

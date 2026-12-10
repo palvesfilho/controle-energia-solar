@@ -11,7 +11,7 @@
  */
 
 import { prisma } from "@/lib/prisma";
-import { calcularValorCobrado } from "@/lib/billing-calculator";
+import { calcularValorCobrado, regraCobraInstantaneo } from "@/lib/billing-calculator";
 import {
   deriveConsumoInstantaneo,
   syncGeracaoInversorForBill,
@@ -125,6 +125,7 @@ export async function populateBillingFromBill(
           regraRemuneracao: true,
           percentCompensado: true,
           percentBandeira: true,
+          percentInstantaneo: true,
           regraVencimento: true,
           valorVencimento: true,
           plant: {
@@ -170,13 +171,17 @@ export async function populateBillingFromBill(
     !!uc.codigoUc &&
     codigosGeradora.has(uc.codigoUc) &&
     uc.plant?.regraInstalacao === "USINA_CONSUMO_DESCONTADO";
+  // Regra da UC que cobra o instantâneo SEMPRE (DESC_COMPENSADA_INSTANTEO) —
+  // precisa da mesma coleta de geração, independente da regra da usina.
+  const cobraInstantaneo =
+    isGeradoraDescontado || regraCobraInstantaneo(uc.regraRemuneracao);
 
-  // Se UC geradora em DESCONTADO, tenta coletar geração do inversor
+  // Se UC geradora em DESCONTADO (ou regra que cobra instantâneo), tenta coletar geração do inversor
   // automaticamente (Fronius/Huawei/etc.) e deriva o consumo instantâneo.
   // Valor MANUAL tem precedência — não é sobrescrito.
   let geracaoInversorKwh = bill.geracaoInversorKwh;
   let consumoInstantaneoKwh = bill.consumoInstantaneoKwh;
-  if (isGeradoraDescontado) {
+  if (cobraInstantaneo) {
     if (bill.geracaoInversorOrigem !== "MANUAL") {
       const syncResult = await syncGeracaoInversorForBill(bill.id).catch(
         () => null,
@@ -235,6 +240,7 @@ export async function populateBillingFromBill(
       regraRemuneracao: uc.regraRemuneracao,
       percentCompensado: uc.percentCompensado,
       percentBandeira: uc.percentBandeira,
+      percentInstantaneo: uc.percentInstantaneo,
       isGeradoraDescontado,
     },
   );
