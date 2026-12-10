@@ -1,3 +1,4 @@
+import { avisoRecalculo, recalcularCobrancasPendentes } from "@/lib/cobranca-recalculo";
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "@/lib/auth-compat";
 import { authOptions } from "@/lib/auth-options";
@@ -157,6 +158,31 @@ export async function PUT(
     } catch (e) {
       console.error("[PUT /consumer-units] recálculo de vencimento falhou:", e);
       avisos.push("A UC foi salva, mas o vencimento das cobranças pendentes não foi recalculado.");
+    }
+  }
+
+  // Regra de cobrança ou percentuais mudaram → recalcula as cobranças
+  // pendentes dos últimos meses (lib/cobranca-recalculo.ts). Caso EDGAR,
+  // 10/12/2026: percentual trocado depois do cálculo, cobrança ficou velha.
+  const cobrancaDepois = await prisma.consumerUnit.findUnique({
+    where: { id },
+    select: { regraRemuneracao: true, percentCompensado: true, percentBandeira: true, percentInstantaneo: true },
+  });
+  if (
+    cobrancaDepois &&
+    (cobrancaDepois.regraRemuneracao !== existing.regraRemuneracao ||
+      cobrancaDepois.percentCompensado !== existing.percentCompensado ||
+      cobrancaDepois.percentBandeira !== existing.percentBandeira ||
+      cobrancaDepois.percentInstantaneo !== existing.percentInstantaneo)
+  ) {
+    try {
+      const aviso = avisoRecalculo(await recalcularCobrancasPendentes(id));
+      if (aviso) avisos.push(aviso);
+    } catch (e) {
+      console.error("[PUT /consumer-units] recálculo de cobrança falhou:", e);
+      avisos.push(
+        "A UC foi salva, mas as cobranças pendentes não foram recalculadas — a emissão vai recalcular e avisar.",
+      );
     }
   }
 

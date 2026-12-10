@@ -79,9 +79,25 @@ export function computarVencimento(
   return null;
 }
 
+export interface PopulateOptions {
+  /**
+   * false = só CALCULA, não grava nada (nem a cobrança, nem o instantâneo na
+   * fatura). Usado pela trava de valor desatualizado na emissão.
+   */
+  gravar?: boolean;
+  /**
+   * false = não consulta a API do inversor; usa a geração/instantâneo já
+   * gravados na fatura. Padrão true.
+   */
+  sincronizarGeracao?: boolean;
+}
+
 export async function populateBillingFromBill(
   billId: string,
+  opts: PopulateOptions = {},
 ): Promise<PopulateResult> {
+  const gravar = opts.gravar !== false;
+  const sincronizarGeracao = opts.sincronizarGeracao !== false && gravar;
   const bill = await prisma.consumerBill.findUnique({
     where: { id: billId },
     select: {
@@ -182,7 +198,7 @@ export async function populateBillingFromBill(
   let geracaoInversorKwh = bill.geracaoInversorKwh;
   let consumoInstantaneoKwh = bill.consumoInstantaneoKwh;
   if (cobraInstantaneo) {
-    if (bill.geracaoInversorOrigem !== "MANUAL") {
+    if (sincronizarGeracao && bill.geracaoInversorOrigem !== "MANUAL") {
       const syncResult = await syncGeracaoInversorForBill(bill.id).catch(
         () => null,
       );
@@ -199,7 +215,7 @@ export async function populateBillingFromBill(
     );
     if (derivado != null) {
       consumoInstantaneoKwh = derivado;
-      await prisma.consumerBill.update({
+      if (gravar) await prisma.consumerBill.update({
         where: { id: bill.id },
         data: { consumoInstantaneoKwh: derivado },
       });
@@ -260,8 +276,31 @@ export async function populateBillingFromBill(
     ? componentesCompensado.reduce<number>((acc, v) => acc + (v ?? 0), 0)
     : null;
 
-  // O que é cobrado do cliente — inalterado por qualquer regra.
-  const valorCobranca = calc.valorCobrado;
+  // Cobrança existente do mês — a data e o VALOR digitados pelo operador
+  // prevalecem sobre o cálculo (dataVencimentoManual / valorCobrancaManual).
+  const existing = await prisma.consumerUnitBilling.findUnique({
+    where: {
+      consumerUnitId_ano_mes: {
+        consumerUnitId: bill.consumerUnitId,
+        ano: bill.anoReferencia,
+        mes: bill.mesReferencia,
+      },
+    },
+    select: {
+      id: true,
+      asaasChargeId: true,
+      dataVencimento: true,
+      dataVencimentoManual: true,
+      valorCobranca: true,
+      valorCobrancaManual: true,
+    },
+  });
+
+  // O que é cobrado do cliente — o calculado pela regra, ou o digitado à mão.
+  const valorCobranca =
+    existing?.valorCobrancaManual && existing.valorCobranca != null
+      ? existing.valorCobranca
+      : calc.valorCobrado;
   // Só exibição (regra DIMARZARI): valorCobranca × 1,25. Não é persistido;
   // o demonstrativo recalcula pelo resolverCustoSemDesconto.
   const valorCobrancaDimarzari = calc.valorCobradoDimarzari ?? null;
@@ -292,22 +331,26 @@ export async function populateBillingFromBill(
     bill.vencimento,
   );
 
-  const existing = await prisma.consumerUnitBilling.findUnique({
-    where: {
-      consumerUnitId_ano_mes: {
-        consumerUnitId: bill.consumerUnitId,
-        ano: bill.anoReferencia,
-        mes: bill.mesReferencia,
-      },
-    },
-    select: { id: true, asaasChargeId: true, dataVencimento: true, dataVencimentoManual: true },
-  });
-
   // Data digitada pelo operador prevalece sobre o padrão da regra da UC.
   const dataVencimento =
     existing?.dataVencimentoManual && existing.dataVencimento
       ? existing.dataVencimento
       : dataVencimentoPadrao;
+
+  // Só cálculo (trava de valor desatualizado): devolve sem gravar nada.
+  if (!gravar) {
+    return {
+      billingId: existing?.id ?? null,
+      skipped: false,
+      valorFatura: bill.valorTotal,
+      valorCompensado,
+      valorCobranca,
+      valorCobrancaDimarzari,
+      valorEconomia,
+      dataVencimento,
+      problemas: calc.problemas,
+    };
+  }
 
   if (existing?.asaasChargeId) {
     return {

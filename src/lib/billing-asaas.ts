@@ -1,3 +1,4 @@
+import { SKIP_VALOR_DESATUALIZADO, travaValorDesatualizado } from "@/lib/cobranca-recalculo";
 import { prisma } from "@/lib/prisma";
 import {
   AsaasError,
@@ -186,6 +187,20 @@ export async function emitBillingToAsaas(
       ok: false,
       skipped: SKIP_FATURA_DIVERGENTE,
       error: MENSAGEM_FATURA_DIVERGENTE,
+    };
+  }
+
+  // 🔒 VALOR DESATUALIZADO — o cadastro (regra/percentuais da UC, regra de
+  // instalação da usina) mudou depois do cálculo? Recalcula sem gravar e
+  // compara; se mudou, grava o valor novo e recusa (lib/cobranca-recalculo.ts).
+  // Vem antes do `no_value`: um valor velho zerado pode ter virado valor real.
+  const travaValor = await travaValorDesatualizado(billingId);
+  if (travaValor.travado) {
+    return {
+      billingId,
+      ok: false,
+      skipped: SKIP_VALOR_DESATUALIZADO,
+      error: travaValor.mensagem,
     };
   }
 

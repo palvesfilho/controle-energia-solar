@@ -749,6 +749,11 @@ model ConsumerUnitBilling {
   // que a regra da UC calcularia. O recálculo da fatura (sync, reparse,
   // conferência) preserva a data digitada em vez de voltar ao padrão.
   dataVencimentoManual Boolean @default(false) @map("data_vencimento_manual")
+  // true = o valorCobranca foi DIGITADO pelo operador (Editar da lista do mês).
+  // O recálculo (sync, reparse, troca de cadastro) e a trava de valor
+  // desatualizado na emissão preservam o valor digitado. Apagar o valor
+  // devolve o controle ao cálculo. Ver lib/cobranca-recalculo.ts.
+  valorCobrancaManual  Boolean @default(false) @map("valor_cobranca_manual")
   observacoes    String?
 
   // Status: PENDENTE → ENVIADO_ASAAS → PARCIALMENTE_PAGO → PAGO | ATRASADO | CANCELADO

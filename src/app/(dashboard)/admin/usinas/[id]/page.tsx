@@ -512,7 +512,12 @@ export default function UsinaPage() {
       return;
     }
 
-    toast.success("Dados da usina salvos");
+    // A troca da regra de instalação recalcula a cobrança pendente da UC
+    // geradora (lib/cobranca-recalculo.ts) — o que mudou tem que aparecer aqui.
+    const { avisos } = (await res.json().catch(() => ({}))) as { avisos?: string[] };
+    toast.success("Dados da usina salvos", avisos?.length
+      ? { description: avisos.join(" "), duration: 10000 }
+      : undefined);
     await loadPlant();
     setDadosSaving(false);
   }

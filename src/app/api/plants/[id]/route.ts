@@ -1,3 +1,4 @@
+import { avisoRecalculo, recalcularCobrancasPendentes } from "@/lib/cobranca-recalculo";
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "@/lib/auth-compat";
 import { authOptions } from "@/lib/auth-options";
@@ -130,6 +131,10 @@ export async function PUT(
 
   const body = await req.json();
 
+  const regraInstalacaoAntes = (
+    await prisma.plant.findUnique({ where: { id }, select: { regraInstalacao: true } })
+  )?.regraInstalacao ?? null;
+
   await prisma.plant.update({
     where: { id },
     data: {
@@ -195,7 +200,39 @@ export async function PUT(
     },
   });
 
-  return NextResponse.json({ success: true });
+  // Regra de instalação mudou → recalcula as cobranças pendentes das UCs
+  // GERADORAS desta usina (DESCONTADO liga/desliga o instantâneo na cobrança).
+  // Mesma regra de "geradora" do billing-populate: UC ligada à usina com o
+  // código igual a um dos códigos da usina. Ver lib/cobranca-recalculo.ts.
+  const avisos: string[] = [];
+  if (body.regraInstalacao !== undefined && (body.regraInstalacao || null) !== regraInstalacaoAntes) {
+    try {
+      const plant = await prisma.plant.findUnique({
+        where: { id },
+        select: { numeroUsina: true, unidadeConsumidora: true, codigoCliente: true },
+      });
+      const codigos = [plant?.numeroUsina, plant?.unidadeConsumidora, plant?.codigoCliente].filter(
+        Boolean,
+      ) as string[];
+      const geradoras = codigos.length
+        ? await prisma.consumerUnit.findMany({
+            where: { plantId: id, codigoUc: { in: codigos } },
+            select: { id: true },
+          })
+        : [];
+      for (const uc of geradoras) {
+        const aviso = avisoRecalculo(await recalcularCobrancasPendentes(uc.id));
+        if (aviso) avisos.push(aviso);
+      }
+    } catch (e) {
+      console.error("[PUT /plants] recálculo de cobrança falhou:", e);
+      avisos.push(
+        "A usina foi salva, mas as cobranças pendentes da UC geradora não foram recalculadas — a emissão vai recalcular e avisar.",
+      );
+    }
+  }
+
+  return NextResponse.json({ success: true, avisos });
 }
 
 // Exclusão permanente da usina. Recusa (409) enquanto existir histórico

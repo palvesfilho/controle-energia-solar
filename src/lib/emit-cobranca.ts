@@ -18,6 +18,7 @@
  * Falha de aviso NÃO cancela a cobrança — o erro de cada canal fica gravado em
  * `emailErro` / `whatsappErro` para o operador clicar "Reenviar" na tela.
  */
+import { SKIP_VALOR_DESATUALIZADO, travaValorDesatualizado } from "@/lib/cobranca-recalculo";
 import { prisma } from "@/lib/prisma";
 import { emitBillingToAsaas, type EmitBillingOptions } from "@/lib/billing-asaas";
 import { gerarESalvarDemonstrativo } from "@/lib/demonstrativo-pdf";
@@ -99,6 +100,19 @@ export async function emitirCobrancaComDemonstrativo(
       billingId,
       skipped: SKIP_FATURA_DIVERGENTE,
       error: MENSAGEM_FATURA_DIVERGENTE,
+    };
+  }
+
+  // 🔒 VALOR DESATUALIZADO — mesmo motivo de repetir: a frase chega inteira
+  // antes de qualquer ida ao Asaas (lib/cobranca-recalculo.ts). Se travar, o
+  // valor novo já foi gravado e a validação do demonstrativo, zerada.
+  const travaValor = await travaValorDesatualizado(billingId);
+  if (travaValor.travado) {
+    return {
+      ok: false,
+      billingId,
+      skipped: SKIP_VALOR_DESATUALIZADO,
+      error: travaValor.mensagem,
     };
   }
 

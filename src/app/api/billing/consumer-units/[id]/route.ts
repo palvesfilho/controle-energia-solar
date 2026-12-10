@@ -101,10 +101,24 @@ export async function PUT(req: NextRequest, ctx: RouteCtx) {
     }
   }
 
+  // Valor digitado ≠ valor gravado → passa a valer o do operador: recálculo e
+  // trava de valor desatualizado o preservam (lib/cobranca-recalculo.ts).
+  // Apagar o valor devolve o controle ao cálculo. Reenviar o MESMO valor (o
+  // form manda tudo) não muda nada.
+  let valorCobrancaManual: boolean | undefined;
+  if (body.valorCobranca !== undefined) {
+    const novo =
+      body.valorCobranca === null || body.valorCobranca === "" ? null : Number(body.valorCobranca);
+    const r2 = (n: number | null) => (n == null ? null : Math.round(n * 100) / 100);
+    if (novo == null) valorCobrancaManual = false;
+    else if (r2(novo) !== r2(billing.valorCobranca)) valorCobrancaManual = true;
+  }
+
   const updated = await prisma.consumerUnitBilling.update({
     where: { id },
     data: {
       ...(dataVencimentoManual !== undefined && { dataVencimentoManual }),
+      ...(valorCobrancaManual !== undefined && { valorCobrancaManual }),
       ...(body.valorFatura !== undefined && {
         valorFatura: body.valorFatura === null || body.valorFatura === "" ? null : Number(body.valorFatura),
       }),

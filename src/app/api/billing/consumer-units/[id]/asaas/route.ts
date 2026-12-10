@@ -7,6 +7,7 @@ import { AsaasError, deletePayment, getPayment, type AsaasBillingType } from "@/
 import { emitBillingToAsaas } from "@/lib/billing-asaas";
 import { SKIP_SEM_COMPENSACAO } from "@/lib/uc-trava-faturamento";
 import { SKIP_FATURA_DIVERGENTE } from "@/lib/fatura-conferencia";
+import { SKIP_VALOR_DESATUALIZADO } from "@/lib/cobranca-recalculo";
 import { transitionPayablesFromBilling } from "@/lib/investor-payables";
 import {
   computeParentStatusFromInstallments,
@@ -217,7 +218,8 @@ export async function POST(req: NextRequest, ctx: RouteCtx) {
     const status =
       result.skipped === "already_sent" ||
       result.skipped === SKIP_SEM_COMPENSACAO ||
-      result.skipped === SKIP_FATURA_DIVERGENTE
+      result.skipped === SKIP_FATURA_DIVERGENTE ||
+      result.skipped === SKIP_VALOR_DESATUALIZADO
         ? 409
         : result.error
         ? 502
