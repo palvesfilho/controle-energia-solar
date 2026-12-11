@@ -435,11 +435,6 @@ export default function GestaoObraPage() {
                         </td>
                         <td className="px-3 py-2.5 tabular-nums whitespace-nowrap">
                           {formatData(r.dataPagamento)}
-                          {r.formaPagamento && (
-                            <div className="text-xs text-muted-foreground">
-                              {r.formaPagamento}
-                            </div>
-                          )}
                         </td>
                         <td className="px-3 py-2.5 text-muted-foreground">
                           {r.local ?? "—"}
