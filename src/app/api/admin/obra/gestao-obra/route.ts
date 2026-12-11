@@ -1,4 +1,4 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "@/lib/auth-compat";
 import { authOptions } from "@/lib/auth-options";
 import { prisma } from "@/lib/prisma";
@@ -19,6 +19,11 @@ export interface GestaoObraRow {
   proprietarioId: string | null;
   proprietarioNome: string | null;
   local: string | null;
+  /** Produto da venda no CRM (Ampliação, Inspeção Completa, Aquecimento de Piso…). Null = obra lançada à mão. */
+  tipoObra: string | null;
+  /** "AAAA-MM-DD", como o vendedor lançou no CRM. */
+  dataPagamento: string | null;
+  formaPagamento: string | null;
   responsavel: string | null;
   status: ObraStatus;
   progresso: number;
@@ -64,6 +69,21 @@ export async function GET(req: NextRequest) {
       include: { listaMaterial: { select: { pdfGeradoEm: true, status: true } } },
     });
 
+    // Tipo de obra e pagamento moram na venda do CRM que criou a obra.
+    const vendas = obras.length
+      ? await prisma.crmVendaImportada.findMany({
+          where: { obraId: { in: obras.map((o) => o.id) } },
+          select: {
+            obraId: true,
+            nomeProduto: true,
+            cidade: true,
+            dataPagamento: true,
+            formaPagamento: true,
+          },
+        })
+      : [];
+    const vendaPorObra = new Map(vendas.map((v) => [v.obraId, v]));
+
     const proprietarioIds = new Set<string>();
     const parsed = obras.map((o) => {
       const { meta } = parseObraMeta(o.observacoes);
@@ -88,13 +108,17 @@ export async function GET(req: NextRequest) {
       const prop = meta.proprietarioId
         ? proprietarioMap.get(meta.proprietarioId)
         : null;
+      const venda = vendaPorObra.get(obra.id);
       return {
         id: obra.id,
         nome: obra.nome,
         cliente: obra.cliente,
         proprietarioId: meta.proprietarioId ?? null,
         proprietarioNome: prop?.nome ?? null,
-        local: obra.local,
+        local: obra.local ?? venda?.cidade ?? null,
+        tipoObra: venda?.nomeProduto ?? null,
+        dataPagamento: venda?.dataPagamento?.toISOString().slice(0, 10) ?? null,
+        formaPagamento: venda?.formaPagamento ?? null,
         responsavel: obra.responsavel,
         status: obra.status as ObraStatus,
         progresso: obra.progresso,

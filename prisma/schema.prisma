@@ -2785,6 +2785,11 @@ model CrmVendaImportada {
   valorInvestimento Float?    @map("valor_investimento")
   fechadoEm         DateTime? @map("fechado_em")
   statusNegocio     String    @map("status_negocio")
+  // Pagamento da venda, como o vendedor lançou no CRM (propostas.
+  // venda_data_pagamento / venda_forma_pagamento). Coluna "Data do pagamento"
+  // da Gestão de Obra.
+  dataPagamento     DateTime? @map("data_pagamento") @db.Date
+  formaPagamento    String?   @map("forma_pagamento")
 
   // Preenchidos quando a venda tem Termo de Adesão gerado no CRM.
   adesaoIdCrm    Int?    @map("adesao_id_crm")

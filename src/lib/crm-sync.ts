@@ -170,6 +170,17 @@ function primeiraDataValida(...valores: (string | null | undefined)[]): Date | n
   return null;
 }
 
+/**
+ * Coluna `date` do CRM ("AAAA-MM-DD") → Date ao meio-dia UTC, para o dia não
+ * escorregar para o anterior no fuso de São Paulo. Inválida → null.
+ */
+function dataDoCrm(v: string | null | undefined): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v ?? "");
+  if (!m) return null;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], 12));
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
 function nomeDaObra(nomeProduto: string, clienteNome: string): string {
   return `${nomeProduto} — ${clienteNome}`.slice(0, 200);
 }
@@ -405,6 +416,8 @@ export async function sincronizarCrm(): Promise<ResultadoSync> {
       valorInvestimento: proposta.valor_investimento,
       fechadoEm: primeiraDataValida(proposta.fechado_em, proposta.data_fechamento),
       statusNegocio: proposta.status_negocio ?? "desconhecido",
+      dataPagamento: dataDoCrm(proposta.venda_data_pagamento),
+      formaPagamento: proposta.venda_forma_pagamento?.trim() || null,
       // Voltou a aparecer no CRM: a marca de exclusão cai sozinha.
       excluidaNoCrmEm: null,
       motivoExclusaoCrm: null,

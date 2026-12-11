@@ -56,9 +56,13 @@ const STATUS_UI: Record<
 const selectClass =
   "text-sm border rounded-lg px-3 py-1.5 bg-background focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all";
 
-function formatPotencia(v: number | null): string {
-  if (v == null) return "—";
-  return `${v.toFixed(2)} kWp`;
+const SEM_VENDA = "Sem venda no CRM";
+
+/** "AAAA-MM-DD" → "DD/MM/AAAA" sem passar por Date (nada de fuso comendo o dia). */
+function formatData(v: string | null): string {
+  if (!v) return "—";
+  const [a, m, d] = v.split("-");
+  return `${d}/${m}/${a}`;
 }
 
 /** Fora do componente para a identidade do array não mudar a cada render. */
@@ -68,7 +72,12 @@ const FACETAS: Faceta<GestaoObraRow>[] = [
     label: "Status",
     valor: (r) => STATUS_UI[r.status]?.label ?? r.status,
   },
-  { chave: "local", label: "Local", valor: (r) => r.local },
+  {
+    chave: "tipo",
+    label: "Tipo de obra",
+    valor: (r) => r.tipoObra ?? SEM_VENDA,
+  },
+  { chave: "local", label: "Cidade", valor: (r) => r.local },
   {
     chave: "responsavel",
     label: "Responsável",
@@ -154,7 +163,14 @@ export default function GestaoObraPage() {
   const [error, setError] = useState<string | null>(null);
 
   const filtro = useFiltroTabela(rows, {
-    busca: (r) => [r.nome, r.cliente, r.proprietarioNome, r.local, r.responsavel],
+    busca: (r) => [
+      r.nome,
+      r.cliente,
+      r.proprietarioNome,
+      r.tipoObra,
+      r.local,
+      r.responsavel,
+    ],
     facetas: FACETAS,
   });
   const [finalizandoId, setFinalizandoId] = useState<string | null>(null);
@@ -273,7 +289,7 @@ export default function GestaoObraPage() {
                 <input
                   value={filtro.busca}
                   onChange={(e) => filtro.setBusca(e.target.value)}
-                  placeholder="Nome, cliente, proprietário, local..."
+                  placeholder="Cliente, proprietário, tipo de obra, cidade..."
                   className={`${selectClass} w-full pl-9`}
                 />
               </div>
@@ -347,14 +363,17 @@ export default function GestaoObraPage() {
                       Cliente / Proprietário
                     </th>
                     <th className="px-3 py-2 text-left font-medium text-xs uppercase tracking-wide">
-                      Obra
+                      Tipo de Obra
+                      <FiltroColuna filtro={filtro} chave="tipo" />
                     </th>
                     <th className="px-3 py-2 text-left font-medium text-xs uppercase tracking-wide">
-                      Local
-                      <FiltroColuna filtro={filtro} chave="local" />
+                      Data do
+                      <br />
+                      Pagamento
                     </th>
-                    <th className="px-3 py-2 text-right font-medium text-xs uppercase tracking-wide">
-                      Potência
+                    <th className="px-3 py-2 text-left font-medium text-xs uppercase tracking-wide">
+                      Cidade
+                      <FiltroColuna filtro={filtro} chave="local" />
                     </th>
                     <th className="px-3 py-2 text-left font-medium text-xs uppercase tracking-wide">
                       Status
@@ -403,9 +422,10 @@ export default function GestaoObraPage() {
                         <td className="px-3 py-2.5">
                           <Link
                             href={`/admin/obra/cronograma/${r.id}`}
-                            className="hover:underline"
+                            title={r.nome}
+                            className={`hover:underline ${r.tipoObra ? "" : "italic text-muted-foreground"}`}
                           >
-                            {r.nome}
+                            {r.tipoObra ?? SEM_VENDA}
                           </Link>
                           {r.responsavel && (
                             <div className="text-xs text-muted-foreground">
@@ -413,11 +433,16 @@ export default function GestaoObraPage() {
                             </div>
                           )}
                         </td>
+                        <td className="px-3 py-2.5 tabular-nums whitespace-nowrap">
+                          {formatData(r.dataPagamento)}
+                          {r.formaPagamento && (
+                            <div className="text-xs text-muted-foreground">
+                              {r.formaPagamento}
+                            </div>
+                          )}
+                        </td>
                         <td className="px-3 py-2.5 text-muted-foreground">
                           {r.local ?? "—"}
-                        </td>
-                        <td className="px-3 py-2.5 text-right tabular-nums">
-                          {formatPotencia(r.potenciaKwp)}
                         </td>
                         <td className="px-3 py-2.5">
                           <StatusBadge status={r.status} />

@@ -127,6 +127,9 @@ export interface PropostaCrm {
   valor_investimento: number | null;
   fechado_em: string | null;
   data_fechamento: string | null;
+  /** Data do pagamento lançada pelo vendedor (coluna `date`, "AAAA-MM-DD"). */
+  venda_data_pagamento: string | null;
+  venda_forma_pagamento: string | null;
   cidade_instalacao: string | null;
   concessionaria: string | null;
   teste: boolean | null;
@@ -176,7 +179,7 @@ export interface DadosDescontoFaturaCrm {
  */
 const COLUNAS_PROPOSTA =
   "id,numero,produto_id,cliente_id,vendedor_id,status_negocio,valor_investimento," +
-  "fechado_em,data_fechamento,cidade_instalacao,concessionaria,teste,substituida_por_id," +
+  "fechado_em,data_fechamento,venda_data_pagamento,venda_forma_pagamento,cidade_instalacao,concessionaria,teste,substituida_por_id," +
   "dados_desconto_fatura:dados_snapshot->dados_desconto_fatura," +
   // Quantidades para o teto de execução da obra (lib/execucao-obra.ts).
   "qtd_modulos:dados_snapshot->sistema_projetado->qtd_modulos," +
