@@ -633,7 +633,11 @@ interface AgendaSync {
 function AvisoAgenda({ agenda }: { agenda: AgendaSync | null }) {
   if (!agenda) return null;
 
-  const horarios = agenda.horarios.map((h) => `${h}h`).join(" e ");
+  const h = agenda.horarios;
+  const horarios =
+    h.length > 3
+      ? `de hora em hora, das ${h[0]}h às ${h[h.length - 1]}h`
+      : `às ${h.map((x) => `${x}h`).join(" e ")}`;
   const atrasado = agenda.ultimoSlot !== agenda.slotDevido;
 
   const quando = agenda.ultimoSlotEm
@@ -648,7 +652,7 @@ function AvisoAgenda({ agenda }: { agenda: AgendaSync | null }) {
 
   return (
     <span className={`text-xs ${atrasado ? "text-amber-600" : "text-muted-foreground"}`}>
-      Automático às {horarios}
+      Automático {horarios}
       {quando ? ` · última: ${quando}` : " · ainda não rodou sozinho"}
     </span>
   );

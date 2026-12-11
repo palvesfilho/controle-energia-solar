@@ -117,6 +117,11 @@ export interface ResultadoSync {
   semAssinaturaRetiradas: number;
   /** UCs vinculadas que ganharam endereço da venda nesta rodada (só campo vazio). */
   ucsEnderecoPreenchido: number;
+  /**
+   * Correções de nome/email feitas no gerador que chegaram à obra ou ao
+   * cadastro do cliente nesta rodada. Ver `seguirCorrecaoDoCrm`.
+   */
+  correcoesDoCrmAplicadas: number;
   erros: string[];
 }
 
@@ -169,6 +174,71 @@ function nomeDaObra(nomeProduto: string, clienteNome: string): string {
   return `${nomeProduto} — ${clienteNome}`.slice(0, 200);
 }
 
+/*
+ * Correção feita no gerador (nome/email do cliente) segue para o Gestor.
+ *
+ * Regra única dos dois helpers abaixo: o campo daqui só é trocado se AINDA
+ * ESPELHA o valor antigo do CRM. Se alguém editou à mão (ex.: TONETO, que
+ * cobra no financeiro@ e não no vendas@ da adesão), o campo já não bate com o
+ * antigo e fica como está. Assim a correção do gerador chega sozinha sem
+ * atropelar ajuste feito aqui. Caso de origem: ANDERSON CASSOL DA CUNHA LTDA →
+ * ANDERSON CASSOL DA CUNHA (proposta AF-0108, 11/12/2026).
+ */
+const mesmoTexto = (a?: string | null, b?: string | null) =>
+  (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();
+
+async function seguirCorrecaoNaObra(
+  obraId: string,
+  c: { nomeAntigo: string; nomeNovo: string; produtoAntigo: string; produtoNovo: string },
+): Promise<number> {
+  const obra = await prisma.obra.findUnique({
+    where: { id: obraId },
+    select: { nome: true, cliente: true },
+  });
+  if (!obra) return 0;
+
+  const data: { nome?: string; cliente?: string } = {};
+  if (mesmoTexto(obra.cliente, c.nomeAntigo)) data.cliente = c.nomeNovo;
+  if (obra.nome === nomeDaObra(c.produtoAntigo, c.nomeAntigo)) {
+    data.nome = nomeDaObra(c.produtoNovo, c.nomeNovo);
+  }
+  if (Object.keys(data).length === 0) return 0;
+
+  await prisma.obra.update({ where: { id: obraId }, data });
+  console.log(`[crm-sync] obra ${obraId}: cliente "${c.nomeAntigo}" → "${c.nomeNovo}" (corrigido no gerador)`);
+  return 1;
+}
+
+async function seguirCorrecaoNoCliente(
+  consumerUnitId: string,
+  c: { nomeAntigo: string; nomeNovo: string; emailAntigo: string | null; emailNovo: string | null },
+): Promise<number> {
+  const nomeMudou = !mesmoTexto(c.nomeAntigo, c.nomeNovo) && !!c.nomeNovo?.trim();
+  const emailMudou = !mesmoTexto(c.emailAntigo, c.emailNovo) && !!c.emailNovo?.trim();
+  if (!nomeMudou && !emailMudou) return 0;
+
+  const uc = await prisma.consumerUnit.findUnique({
+    where: { id: consumerUnitId },
+    select: { consumer: { select: { id: true, name: true, email: true } } },
+  });
+  const cliente = uc?.consumer;
+  if (!cliente) return 0;
+
+  const data: { name?: string; email?: string } = {};
+  if (nomeMudou && mesmoTexto(cliente.name, c.nomeAntigo)) data.name = c.nomeNovo.trim();
+  // Email vazio aqui não é "espelho do antigo": quem preenche vazio é o vínculo.
+  if (emailMudou && c.emailAntigo?.trim() && mesmoTexto(cliente.email, c.emailAntigo)) {
+    data.email = c.emailNovo!.trim();
+  }
+  if (Object.keys(data).length === 0) return 0;
+
+  await prisma.consumer.update({ where: { id: cliente.id }, data });
+  console.log(
+    `[crm-sync] cliente ${cliente.id}: ${JSON.stringify({ de: { name: cliente.name, email: cliente.email }, para: data })} (corrigido no gerador)`,
+  );
+  return 1;
+}
+
 export async function sincronizarCrm(): Promise<ResultadoSync> {
   const base: ResultadoSync = {
     rodou: false,
@@ -187,6 +257,7 @@ export async function sincronizarCrm(): Promise<ResultadoSync> {
     ucsExcluidasPendentes: 0,
     semAssinaturaRetiradas: 0,
     ucsEnderecoPreenchido: 0,
+    correcoesDoCrmAplicadas: 0,
     erros: [],
   };
 
@@ -354,7 +425,14 @@ export async function sincronizarCrm(): Promise<ResultadoSync> {
 
     const existente = await prisma.crmVendaImportada.findUnique({
       where: { propostaIdCrm: proposta.id },
-      select: { id: true, obraId: true, situacao: true, processadaEm: true },
+      select: {
+        id: true,
+        obraId: true,
+        situacao: true,
+        processadaEm: true,
+        clienteNome: true,
+        nomeProduto: true,
+      },
     });
 
     // Já processada à mão nesta ponta? Não mexe na situação — só atualiza os
@@ -372,6 +450,17 @@ export async function sincronizarCrm(): Promise<ResultadoSync> {
         data: jaProcessada ? dados : { situacao, ...dados },
       });
       resultado.linhasAtualizadas += 1;
+
+      // Nome do cliente corrigido no gerador → a obra criada lá atrás segue,
+      // desde que ainda esteja com o texto que o próprio sync gravou.
+      if (existente.obraId && existente.clienteNome !== clienteNome) {
+        resultado.correcoesDoCrmAplicadas += await seguirCorrecaoNaObra(existente.obraId, {
+          nomeAntigo: existente.clienteNome,
+          nomeNovo: clienteNome,
+          produtoAntigo: existente.nomeProduto,
+          produtoNovo: nomeProduto,
+        });
+      }
     }
 
     if (!ehVendaGanha) resultado.assinadasSemVenda += 1;
@@ -439,7 +528,7 @@ export async function sincronizarCrm(): Promise<ResultadoSync> {
       // PENDENTE. Quem marcou como cadastrada não vê o trabalho voltar.
       const jaTem = await prisma.crmUcImportada.findUnique({
         where: { adesaoIdCrm_codigoUc: { adesaoIdCrm: a.id, codigoUc: u.codigo } },
-        select: { id: true },
+        select: { id: true, clienteNome: true, clienteEmail: true, consumerUnitId: true },
       });
 
       if (!jaTem) {
@@ -455,6 +544,16 @@ export async function sincronizarCrm(): Promise<ResultadoSync> {
           data: dadosUc,
         });
         resultado.ucsAtualizadas += 1;
+
+        // Nome/email corrigidos no gerador → o cadastro do cliente segue.
+        if (jaTem.consumerUnitId) {
+          resultado.correcoesDoCrmAplicadas += await seguirCorrecaoNoCliente(jaTem.consumerUnitId, {
+            nomeAntigo: jaTem.clienteNome,
+            nomeNovo: dadosUc.clienteNome,
+            emailAntigo: jaTem.clienteEmail,
+            emailNovo: dadosUc.clienteEmail,
+          });
+        }
       }
     }
 

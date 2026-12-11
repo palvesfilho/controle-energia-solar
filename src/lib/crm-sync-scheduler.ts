@@ -1,5 +1,7 @@
 /**
- * Agendador do sync do CRM — roda sozinho às 13h e às 19h de Brasília.
+ * Agendador do sync do CRM — roda sozinho de hora em hora, das 7h às 22h de
+ * Brasília (era 13h e 19h até 11/12/2026: correção feita no gerador demorava
+ * até meio dia para chegar aqui; a rodada leva ~3 s, então hora em hora sai barato).
  *
  * Por que dentro do app e não num serviço de cron do Railway: o
  * `railway.cron-crm-sync.json` existe no repositório desde 02/08/2026 e NUNCA
@@ -35,7 +37,7 @@ import { sincronizarCrm, type ResultadoSync } from "@/lib/crm-sync";
 const BRT_OFFSET_MS = 3 * 60 * 60 * 1000;
 
 /** Horários de Brasília em que o sync roda, todos os dias. */
-export const HORARIOS_BRT = [13, 19] as const;
+export const HORARIOS_BRT = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22] as const;
 
 /** Último horário concluído com sucesso, ex.: "2026-08-22T19". */
 const KEY_SLOT = "crm.sync.ultimoSlot";
@@ -59,8 +61,8 @@ function ymd(ano: number, mes0: number, dia: number): string {
 /**
  * O último horário agendado que JÁ PASSOU, em Brasília.
  *
- * Antes das 13h ainda não passou nenhum hoje, então o devido é o das 19h de
- * ontem — é isso que faz o app recuperar sozinho a rodada perdida durante a
+ * Antes do primeiro horário ainda não passou nenhum hoje, então o devido é o
+ * último de ontem — é isso que faz o app recuperar sozinho a rodada perdida durante a
  * noite. Exportado para o script de conferência.
  */
 export function slotDevido(agora: number = Date.now()): string {
@@ -200,7 +202,8 @@ export function registrarCrmSyncScheduler(): void {
     console.log(
       `[crm-sync-scheduler] ${r.slot} rodou em ${agoraBrt()} (BRT) — ` +
         `vendas ganhas: ${s?.vendasGanhas ?? 0} | linhas novas: ${s?.linhasNovas ?? 0} | ` +
-        `UCs: ${(s?.ucsNovas ?? 0) + (s?.ucsAtualizadas ?? 0)} | obras: ${s?.obrasCriadas ?? 0}`,
+        `UCs: ${(s?.ucsNovas ?? 0) + (s?.ucsAtualizadas ?? 0)} | obras: ${s?.obrasCriadas ?? 0} | ` +
+        `correções do gerador: ${s?.correcoesDoCrmAplicadas ?? 0}`,
     );
     for (const erro of s?.erros ?? []) console.error(`[crm-sync-scheduler] erro: ${erro}`);
     if ((s?.naoClassificados.length ?? 0) > 0) {
@@ -217,7 +220,7 @@ export function registrarCrmSyncScheduler(): void {
   }, ATRASO_INICIAL_MS);
 
   console.log(
-    `[crm-sync-scheduler] registrado — ${HORARIOS_BRT.join("h e ")}h (BRT), confere a cada ${
+    `[crm-sync-scheduler] registrado — de hora em hora, ${HORARIOS_BRT[0]}h às ${HORARIOS_BRT[HORARIOS_BRT.length - 1]}h (BRT), confere a cada ${
       INTERVALO_TICK_MS / 60000
     } min`,
   );
