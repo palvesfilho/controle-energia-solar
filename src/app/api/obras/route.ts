@@ -1,4 +1,5 @@
 ﻿import { NextRequest, NextResponse } from "next/server";
+import { STATUS_EXIGEM_VALOR_EXECUCAO } from "@/lib/execucao-obra-valor";
 import { getServerSession } from "@/lib/auth-compat";
 import { authOptions } from "@/lib/auth-options";
 import { prisma } from "@/lib/prisma";
@@ -60,6 +61,13 @@ export async function POST(req: NextRequest) {
 
   if (!body.nome) {
     return NextResponse.json({ error: "Nome é obrigatório" }, { status: 400 });
+  }
+
+  if ((STATUS_EXIGEM_VALOR_EXECUCAO as readonly string[]).includes(body.status)) {
+    return NextResponse.json(
+      { error: "Obra nova começa em Planejamento: o valor da execução é informado antes de iniciar." },
+      { status: 422 }
+    );
   }
 
   const obra = await prisma.obra.create({

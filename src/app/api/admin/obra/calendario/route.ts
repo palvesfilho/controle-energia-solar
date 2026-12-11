@@ -27,6 +27,8 @@ export interface CalendarioObraRow {
   dataFimPrevista: string | null;
   observacoes: string | null;
   atrasada: boolean;
+  /** Aceita sem o valor da execução: não pode iniciar até informar. */
+  valorPendente: boolean;
   // Datas prontas para FullCalendar (ISO, end exclusivo)
   fcStart: string | null;
   fcEnd: string | null;
@@ -96,6 +98,7 @@ export async function GET(req: NextRequest) {
         dataFimPrevista: o.dataFimPrevista?.toISOString() ?? null,
         observacoes: o.observacoes,
         atrasada,
+        valorPendente: o.aprovacao === "ACEITA" && o.valorExecucao == null,
         fcStart: o.dataInicioPrevista?.toISOString() ?? null,
         fcEnd: o.dataFimPrevista
           ? toFullCalendarEnd(o.dataFimPrevista).toISOString()

@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { canAccessSection } from "@/lib/roles";
 import { parseDateOnly } from "@/lib/obra-calendario";
 import { mesclarObservacoes } from "@/lib/obra-meta";
+import { bloqueioPorValorExecucao } from "@/lib/execucao-obra-valor";
 
 export async function GET(
   _req: NextRequest,
@@ -50,6 +51,11 @@ export async function PUT(
   }
 
   const body = await req.json();
+
+  const bloqueioValor = await bloqueioPorValorExecucao(id, body.status);
+  if (bloqueioValor) {
+    return NextResponse.json({ error: bloqueioValor }, { status: 422 });
+  }
 
   // As telas mandam só o texto; o #OBRA_META do banco é preservado.
   const observacoesAtuais =

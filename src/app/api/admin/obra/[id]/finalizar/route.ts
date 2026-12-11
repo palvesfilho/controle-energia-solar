@@ -3,6 +3,7 @@ import { getServerSession } from "@/lib/auth-compat";
 import { authOptions } from "@/lib/auth-options";
 import { prisma } from "@/lib/prisma";
 import { canAccessSection } from "@/lib/roles";
+import { bloqueioPorValorExecucao } from "@/lib/execucao-obra-valor";
 
 export async function POST(
   _req: NextRequest,
@@ -17,6 +18,11 @@ export async function POST(
   const obra = await prisma.obra.findUnique({ where: { id } });
   if (!obra) {
     return NextResponse.json({ error: "Obra não encontrada" }, { status: 404 });
+  }
+
+  const bloqueioValor = await bloqueioPorValorExecucao(id, "CONCLUIDA");
+  if (bloqueioValor) {
+    return NextResponse.json({ error: bloqueioValor }, { status: 422 });
   }
 
   const updated = await prisma.obra.update({

@@ -505,6 +505,14 @@ export function CalendarioClient({
             <span className="min-w-0 flex-1 truncate text-[11px] font-semibold">
               {arg.event.title}
             </span>
+            {row?.valorPendente && (
+              <span
+                className="shrink-0 rounded bg-amber-100 px-1 text-[9px] font-bold text-amber-800"
+                title="Valor da execução pendente"
+              >
+                R$?
+              </span>
+            )}
             {row?.atrasada && (
               <AlertTriangle className="h-3 w-3 shrink-0 text-red-600" />
             )}
@@ -554,6 +562,11 @@ export function CalendarioClient({
             <div>
               👥 {equipeLabel} · 🚩 {prioridadeLabel} · 📊 {Math.round(row.progresso)}%
             </div>
+            {row.valorPendente && (
+              <div className="font-medium text-amber-300">
+                💲 Valor da execução pendente: informe em Gestão de Obras antes de iniciar
+              </div>
+            )}
             {row.atrasada && atraso > 0 && (
               <div className="font-medium text-red-300">
                 ⚠ Atrasada há {atraso} {atraso === 1 ? "dia" : "dias"}

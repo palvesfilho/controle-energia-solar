@@ -4,12 +4,9 @@ import { authOptions } from "@/lib/auth-options";
 import { prisma } from "@/lib/prisma";
 import { canAccessSection } from "@/lib/roles";
 import { execucaoDasObras } from "@/lib/execucao-obra";
+import { validarValorExecucao } from "@/lib/execucao-obra-valor";
 
 const VALORES_VALIDOS = new Set(["PENDENTE", "ACEITA", "RECUSADA"]);
-
-function formatarReais(valor: number): string {
-  return valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-}
 
 export async function PATCH(
   req: NextRequest,
@@ -38,17 +35,10 @@ export async function PATCH(
     return NextResponse.json(obra);
   }
 
-  // Aceite exige o valor que a equipe cobrou, e ele não pode passar do teto
-  // da venda. A tela já trava, mas a regra mora aqui: outra tela ou um script
-  // que chame esta rota não pode aceitar por fora.
-  const valorExecucao = Number(body.valorExecucao);
-  if (!Number.isFinite(valorExecucao) || valorExecucao <= 0) {
-    return NextResponse.json(
-      { error: "Informe o valor que a equipe cobrou pela execução para aceitar a obra." },
-      { status: 400 }
-    );
-  }
-
+  // Desde 11/12/2026 o aceite NÃO exige o valor: a obra entra no cronograma e
+  // o valor é exigido antes de iniciar a execução (execucao-obra-valor.ts).
+  // Se vier, vale a mesma conferência de teto. Projeto grande continua
+  // precisando do máximo do admin antes do aceite.
   const execucao = (await execucaoDasObras([id])).get(id);
   if (execucao?.aguardandoAdmin) {
     return NextResponse.json(
@@ -60,28 +50,24 @@ export async function PATCH(
       { status: 422 }
     );
   }
-  const teto = execucao?.teto ?? null;
-  if (teto != null && valorExecucao > teto) {
-    return NextResponse.json(
-      {
-        error:
-          `O valor de ${formatarReais(valorExecucao)} passa do máximo de ${formatarReais(teto)} ` +
-          "aceito para esta obra. Negocie com a equipe ou peça ao administrador um " +
-          "máximo maior antes de aceitar.",
-      },
-      { status: 422 }
-    );
+
+  const informado =
+    body.valorExecucao !== undefined && body.valorExecucao !== null && body.valorExecucao !== "";
+  let dadosValor = {};
+  if (informado) {
+    const r = await validarValorExecucao(id, body.valorExecucao);
+    if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status });
+    dadosValor = {
+      valorExecucao: r.valor,
+      tetoExecucao: r.teto,
+      valorExecucaoInformadoEm: new Date(),
+      valorExecucaoInformadoPor: session.user.name || session.user.email,
+    };
   }
 
   const obra = await prisma.obra.update({
     where: { id },
-    data: {
-      aprovacao,
-      valorExecucao: Math.round(valorExecucao * 100) / 100,
-      tetoExecucao: teto,
-      valorExecucaoInformadoEm: new Date(),
-      valorExecucaoInformadoPor: session.user.name || session.user.email,
-    },
+    data: { aprovacao, ...dadosValor },
   });
 
   return NextResponse.json(obra);

@@ -79,6 +79,16 @@ const FACETAS: Faceta<GestaoObraRow>[] = [
   },
   { chave: "local", label: "Cidade", valor: (r) => r.local },
   {
+    chave: "valorExecucao",
+    label: "Valor execução",
+    valor: (r) =>
+      r.aprovacao !== "ACEITA"
+        ? "Aguardando aprovação"
+        : r.valorExecucao == null
+          ? "Valor pendente"
+          : "Informado",
+  },
+  {
     chave: "responsavel",
     label: "Responsável",
     semColuna: true,
@@ -157,6 +167,136 @@ function ActionButton({
   );
 }
 
+function formatarReais(valor: number): string {
+  return valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+}
+
+/** "1.234,56" ou "1234.56" → número. Vazio ou inválido → null. */
+function lerValor(texto: string): number | null {
+  const limpo = texto.trim().replace(/\s|R\$/g, "");
+  if (!limpo) return null;
+  const normalizado =
+    limpo.includes(",") || /^\d{1,3}(\.\d{3})+$/.test(limpo)
+      ? limpo.replace(/\./g, "").replace(",", ".")
+      : limpo;
+  const n = Number(normalizado);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** Obra aceita sem o valor combinado com a equipe: não pode iniciar. */
+function valorPendente(r: GestaoObraRow): boolean {
+  return r.aprovacao === "ACEITA" && r.valorExecucao == null;
+}
+
+/**
+ * Valor da execução na linha. Aceita sem valor → selo + campo para informar
+ * (o início da obra fica travado até isso). Desde 11/12/2026 o aceite não
+ * exige mais o valor.
+ */
+function CelulaValorExecucao({ row, onSalvo }: { row: GestaoObraRow; onSalvo: () => void }) {
+  const [editando, setEditando] = useState(false);
+  const [texto, setTexto] = useState("");
+  const [salvando, setSalvando] = useState(false);
+
+  if (row.aprovacao !== "ACEITA") {
+    return <span className="text-xs text-muted-foreground">Aguardando aprovação</span>;
+  }
+  if (row.valorExecucao != null) {
+    return <span className="tabular-nums whitespace-nowrap">{formatarReais(row.valorExecucao)}</span>;
+  }
+
+  const valor = lerValor(texto);
+  const teto = row.tetoExecucaoAtual;
+  const acima = valor != null && teto != null && valor > teto;
+
+  async function salvar() {
+    if (valor == null || acima) return;
+    setSalvando(true);
+    try {
+      const res = await fetch(`/api/obras/${row.id}/valor-execucao`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ valorExecucao: valor }),
+      });
+      const dados = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(dados.error ?? `HTTP ${res.status}`);
+      toast.success("Valor da execução informado.");
+      setEditando(false);
+      setTexto("");
+      onSalvo();
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  if (!editando) {
+    return (
+      <div className="flex flex-col items-start gap-1">
+        <span
+          className="inline-flex items-center rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
+          title="Sem o valor combinado com a equipe a obra não pode ir para Em execução"
+        >
+          Valor pendente
+        </span>
+        {row.aguardandoAdminTeto ? (
+          <span className="text-xs text-amber-700">Projeto grande: aguardando o admin definir o máximo</span>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setEditando(true)}
+            className="text-xs font-medium text-orange-700 hover:underline"
+          >
+            Informar valor
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center gap-1">
+        <input
+          autoFocus
+          inputMode="decimal"
+          placeholder="R$ 0,00"
+          value={texto}
+          onChange={(e) => setTexto(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") salvar();
+            if (e.key === "Escape") setEditando(false);
+          }}
+          className={`h-8 w-28 rounded-md border px-2 text-sm ${acima ? "border-red-500" : ""}`}
+        />
+        <button
+          type="button"
+          disabled={salvando || valor == null || acima}
+          onClick={salvar}
+          className="h-8 rounded-md bg-orange-600 px-2 text-xs font-medium text-white disabled:opacity-50"
+        >
+          {salvando ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Salvar"}
+        </button>
+        <button
+          type="button"
+          onClick={() => setEditando(false)}
+          className="h-8 rounded-md border px-2 text-xs"
+        >
+          Cancelar
+        </button>
+      </div>
+      <span className={`text-xs ${acima ? "font-medium text-red-600" : "text-muted-foreground"}`}>
+        {teto == null
+          ? "Sem valor máximo para esta obra"
+          : acima
+            ? `Acima do máximo de ${formatarReais(teto)}`
+            : `Máximo: ${formatarReais(teto)}`}
+      </span>
+    </div>
+  );
+}
+
 export default function GestaoObraPage() {
   const [rows, setRows] = useState<GestaoObraRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -194,7 +334,10 @@ export default function GestaoObraPage() {
       const res = await fetch(`/api/admin/obra/${row.id}/finalizar`, {
         method: "POST",
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        const dados = await res.json().catch(() => ({}));
+        throw new Error(dados.error ?? `HTTP ${res.status}`);
+      }
       toast.success("Obra finalizada com sucesso");
       load();
     } catch (e) {
@@ -221,6 +364,10 @@ export default function GestaoObraPage() {
     for (const r of filtered) t[r.status]++;
     return t;
   }, [filtered]);
+  const totalValorPendente = useMemo(
+    () => filtered.filter((r) => valorPendente(r) && r.status !== "CANCELADA").length,
+    [filtered],
+  );
 
   return (
     <div className="space-y-4 p-6">
@@ -319,7 +466,7 @@ export default function GestaoObraPage() {
         </CardContent>
       </Card>
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
         <KpiCard
           label="Planejamento"
           value={totals.PLANEJAMENTO}
@@ -335,6 +482,11 @@ export default function GestaoObraPage() {
           label="Finalizadas"
           value={totals.CONCLUIDA}
           dotCls="bg-emerald-500"
+        />
+        <KpiCard
+          label="Aceitas sem valor"
+          value={totalValorPendente}
+          dotCls="bg-orange-500"
         />
       </div>
 
@@ -378,6 +530,12 @@ export default function GestaoObraPage() {
                     <th className="px-3 py-2 text-left font-medium text-xs uppercase tracking-wide">
                       Status
                       <FiltroColuna filtro={filtro} chave="status" />
+                    </th>
+                    <th className="px-3 py-2 text-left font-medium text-xs uppercase tracking-wide">
+                      Valor
+                      <br />
+                      Execução
+                      <FiltroColuna filtro={filtro} chave="valorExecucao" />
                     </th>
                     <th className="px-3 py-2 text-center font-medium text-xs uppercase tracking-wide">
                       Documento
@@ -441,6 +599,9 @@ export default function GestaoObraPage() {
                         </td>
                         <td className="px-3 py-2.5">
                           <StatusBadge status={r.status} />
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <CelulaValorExecucao row={r} onSalvo={load} />
                         </td>
                         <td className="px-3 py-2.5 text-center">
                           <ActionButton
@@ -509,7 +670,7 @@ export default function GestaoObraPage() {
                   {filtered.length === 0 && (
                     <tr>
                       <td
-                        colSpan={9}
+                        colSpan={10}
                         className="px-3 py-8 text-center text-sm text-muted-foreground"
                       >
                         Nenhuma obra encontrada.

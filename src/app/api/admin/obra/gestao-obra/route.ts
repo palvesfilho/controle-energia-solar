@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth-options";
 import { prisma } from "@/lib/prisma";
 import { canAccessSection } from "@/lib/roles";
 import { parseObraMeta } from "@/lib/obra-meta";
+import { execucaoDasObras } from "@/lib/execucao-obra";
 
 export type ObraStatus =
   | "PLANEJAMENTO"
@@ -39,6 +40,14 @@ export interface GestaoObraRow {
   // RASCUNHO | LIBERADA | RETIRADA — em que ponto da separação a lista está
   listaMateriaisStatus: ListaMateriaisStatus;
   conferenciaPdfGerado: boolean;
+  /** PENDENTE | ACEITA | RECUSADA */
+  aprovacao: string;
+  /** Valor combinado com a equipe. Null em obra aceita = pendente (trava o início). */
+  valorExecucao: number | null;
+  /** Máximo que vale para informar o valor agora (null = sem teto). */
+  tetoExecucaoAtual: number | null;
+  /** Projeto grande sem máximo do admin: o valor não pode ser informado ainda. */
+  aguardandoAdminTeto: boolean;
 }
 
 export type ListaMateriaisStatus = "RASCUNHO" | "LIBERADA" | "RETIRADA";
@@ -104,7 +113,13 @@ export async function GET(req: NextRequest) {
       : [];
     const proprietarioMap = new Map(proprietarios.map((p) => [p.id, p]));
 
+    // Teto só interessa para obra aceita ainda sem valor (é quando se informa).
+    const execucao = await execucaoDasObras(
+      obras.filter((o) => o.aprovacao === "ACEITA" && o.valorExecucao == null).map((o) => o.id),
+    );
+
     const rows: GestaoObraRow[] = parsed.map(({ obra, meta }) => {
+      const exec = execucao.get(obra.id);
       const prop = meta.proprietarioId
         ? proprietarioMap.get(meta.proprietarioId)
         : null;
@@ -134,6 +149,10 @@ export async function GET(req: NextRequest) {
         listaMateriaisPdfGerado: obra.listaMaterial?.pdfGeradoEm != null,
         listaMateriaisStatus: (obra.listaMaterial?.status ??
           "RASCUNHO") as ListaMateriaisStatus,
+        aprovacao: obra.aprovacao,
+        valorExecucao: obra.valorExecucao,
+        tetoExecucaoAtual: exec?.teto ?? null,
+        aguardandoAdminTeto: exec?.aguardandoAdmin ?? false,
       };
     });
 

@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { canAccessSection } from "@/lib/roles";
 import { buscarConflitosEquipe, parseDateOnly } from "@/lib/obra-calendario";
 import { mesclarObservacoes } from "@/lib/obra-meta";
+import { bloqueioPorValorExecucao } from "@/lib/execucao-obra-valor";
 
 interface Body {
   dataInicioPrevista?: string | null;
@@ -54,6 +55,10 @@ export async function PATCH(
   // completas e não foi finalizada/cancelada. Se tentar colocar em um
   // intervalo que sobrepõe outra obra da mesma equipe, devolvemos 409.
   const statusFinal = body.status ?? atual.status;
+  const bloqueioValor = await bloqueioPorValorExecucao(id, body.status);
+  if (bloqueioValor) {
+    return NextResponse.json({ error: bloqueioValor }, { status: 422 });
+  }
   if (
     equipeId &&
     dataInicio &&
@@ -79,12 +84,6 @@ export async function PATCH(
     }
   }
 
-  // O calendário já manda o #OBRA_META junto; mesmo assim o do banco é a base.
-  const observacoesAtuais =
-    body.observacoes !== undefined
-      ? (await prisma.obra.findUnique({ where: { id }, select: { observacoes: true } }))?.observacoes
-      : null;
-
   try {
     const atualizada = await prisma.obra.update({
       where: { id },
@@ -100,7 +99,7 @@ export async function PATCH(
           body.prioridade && { prioridade: body.prioridade }),
         ...(body.status !== undefined && body.status && { status: body.status }),
         ...(body.observacoes !== undefined && {
-          observacoes: mesclarObservacoes(observacoesAtuais, body.observacoes),
+          observacoes: mesclarObservacoes(atual.observacoes, body.observacoes),
         }),
       },
     });

@@ -206,9 +206,11 @@ export default function AprovacaoObrasPage() {
         throw new Error(detail);
       }
       toast.success(
-        aprovacao === "ACEITA"
-          ? "Obra aceita e enviada ao cronograma."
-          : "Obra recusada."
+        aprovacao === "RECUSADA"
+          ? "Obra recusada."
+          : lerValor(valores[obraId] ?? "") == null
+            ? "Obra aceita e enviada ao cronograma. Informe o valor da execução antes de iniciar."
+            : "Obra aceita e enviada ao cronograma."
       );
       setObras((prev) => prev.filter((o) => o.id !== obraId));
     } catch (err) {
@@ -235,8 +237,9 @@ export default function AprovacaoObrasPage() {
           <h1 className="text-2xl font-bold">Aprovação de Obras</h1>
           <p className="text-sm text-muted-foreground">
             Obras geradas pelas vendas do gerador de propostas e pelo cadastro de proprietários.
-            Para aceitar, informe o valor que a equipe cobrou pela execução — ele não pode passar
-            do máximo da venda.
+            O valor que a equipe cobra pela execução pode ser informado agora ou depois, em Gestão de
+            Obras — mas a obra só pode ir para &quot;Em execução&quot; com ele informado e dentro do
+            máximo da venda.
           </p>
         </div>
       </div>
@@ -322,7 +325,8 @@ export default function AprovacaoObrasPage() {
                 <div className="flex flex-wrap items-end justify-between gap-3 border-t pt-3">
                   <div className="space-y-1">
                     <label className="text-xs font-medium" htmlFor={`valor-${obra.id}`}>
-                      Valor cobrado pela equipe (R$)
+                      Valor cobrado pela equipe (R$){" "}
+                      <span className="font-normal text-muted-foreground">— opcional no aceite</span>
                     </label>
                     <Input
                       id={`valor-${obra.id}`}
@@ -387,12 +391,12 @@ export default function AprovacaoObrasPage() {
                     </Button>
                     <Button
                       size="sm"
-                      disabled={acting === obra.id || valor == null || acimaDoTeto || aguardandoAdmin}
+                      disabled={acting === obra.id || acimaDoTeto || aguardandoAdmin}
                       title={
                         aguardandoAdmin
                           ? "Aguardando o administrador definir o máximo"
                           : valor == null
-                            ? "Informe o valor cobrado pela equipe"
+                            ? "Aceitar sem valor: a obra entra no cronograma, e o valor é exigido antes de iniciar"
                             : undefined
                       }
                       onClick={() => decidir(obra.id, "ACEITA")}
