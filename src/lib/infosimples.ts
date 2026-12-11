@@ -133,7 +133,7 @@ export interface InfosimplesRequest {
  * documento de novo: entra direto com ele, num login só.
  */
 function portalJaPediuPerfil(ultimoErro: string | null | undefined): boolean {
-  return /selecionar o perfil|consulta (repetida|feita direto) com o (CPF|CNPJ)/i.test(ultimoErro ?? "");
+  return /selecionar o perfil|instala[çc][ãa]o .* n[ãa]o foi encontrada|consulta (repetida|feita direto) com o (CPF|CNPJ)/i.test(ultimoErro ?? "");
 }
 
 /**
@@ -142,7 +142,12 @@ function portalJaPediuPerfil(ultimoErro: string | null | undefined): boolean {
  * (ex.: o login do financeiro da Dommo, que administra UCs de vários donos).
  */
 function pedeSelecaoDePerfil(error: InfosimplesApiError): boolean {
-  return error.code === 608 && (error.errors ?? []).some((e) => /selecionar o perfil/i.test(String(e)));
+  const msgs = (error.errors ?? []).map(String);
+  if (error.code === 608 && msgs.some((e) => /selecionar o perfil/i.test(e))) return true;
+  // Desde dez/2026 o portal não pede mais o perfil: sem documento o login cai
+  // num perfil padrão e responde 612 "A instalação 'X' não foi encontrada"
+  // (CLÍNICA RAD. CARIDADE, 11/12/2026: com o CNPJ dela a mesma consulta baixa).
+  return error.code === 612 && msgs.some((e) => /instala[çc][ãa]o .* n[ãa]o foi encontrada/i.test(e));
 }
 
 export class InfosimplesApiError extends Error {
