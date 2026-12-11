@@ -483,12 +483,12 @@ export function CalendarioClient({
     const equipeLabel = row?.equipeNome ?? "Sem equipe";
     const dias = row ? diffDiasInclusivo(row.fcStart, row.fcEnd) : null;
     const atraso = row?.atrasada ? diasDeAtraso(row.dataFimPrevista) : 0;
-    const obsResumida =
-      row?.observacoes && row.observacoes.trim()
-        ? row.observacoes.trim().length > 120
-          ? `${row.observacoes.trim().slice(0, 120)}…`
-          : row.observacoes.trim()
-        : null;
+    const obsTexto = row ? parseObraMeta(row.observacoes).rest.trim() : "";
+    const obsResumida = obsTexto
+      ? obsTexto.length > 120
+        ? `${obsTexto.slice(0, 120)}…`
+        : obsTexto
+      : null;
 
     const cardInner = (
       <>

@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth-options";
 import { prisma } from "@/lib/prisma";
 import { canAccessSection } from "@/lib/roles";
 import { parseDateOnly } from "@/lib/obra-calendario";
+import { mesclarObservacoes } from "@/lib/obra-meta";
 
 export async function GET(
   _req: NextRequest,
@@ -50,6 +51,12 @@ export async function PUT(
 
   const body = await req.json();
 
+  // As telas mandam só o texto; o #OBRA_META do banco é preservado.
+  const observacoesAtuais =
+    body.observacoes !== undefined
+      ? (await prisma.obra.findUnique({ where: { id }, select: { observacoes: true } }))?.observacoes
+      : null;
+
   await prisma.obra.update({
     where: { id },
     data: {
@@ -74,7 +81,9 @@ export async function PUT(
       ...(body.progresso !== undefined && { progresso: Number(body.progresso) }),
       ...(body.plantId !== undefined && { plantId: body.plantId || null }),
       ...(body.brasilSolarClientId !== undefined && { brasilSolarClientId: body.brasilSolarClientId || null }),
-      ...(body.observacoes !== undefined && { observacoes: body.observacoes || null }),
+      ...(body.observacoes !== undefined && {
+        observacoes: mesclarObservacoes(observacoesAtuais, body.observacoes),
+      }),
       ...(body.active !== undefined && { active: body.active }),
     },
   });

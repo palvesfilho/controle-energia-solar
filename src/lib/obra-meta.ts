@@ -46,3 +46,23 @@ export function serializeObraObservacoes(
   const tagLine = `${TAG}${JSON.stringify(clean)}`;
   return body ? `${tagLine}\n${body}` : tagLine;
 }
+
+/** Só o texto que a pessoa escreveu, sem a linha `#OBRA_META`. Use em TODA tela/PDF. */
+export function textoObservacoes(observacoes: string | null | undefined): string {
+  return parseObraMeta(observacoes).rest.trim();
+}
+
+/**
+ * Observações a gravar quando a tela manda só o texto: mantém o `#OBRA_META`
+ * que já estava no banco (proprietário, potência, inversor — a lista de
+ * materiais depende deles) e soma o que vier no texto novo, se vier.
+ * Sem isso, quem edita as observações apagaria os metadados sem perceber.
+ */
+export function mesclarObservacoes(
+  existente: string | null | undefined,
+  novo: string | null | undefined,
+): string | null {
+  const { meta: metaAtual } = parseObraMeta(existente);
+  const { meta: metaNova, rest } = parseObraMeta(novo ?? "");
+  return serializeObraObservacoes({ ...metaAtual, ...metaNova }, rest) || null;
+}

@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth-options";
 import { prisma } from "@/lib/prisma";
 import { canAccessSection } from "@/lib/roles";
 import { buscarConflitosEquipe, parseDateOnly } from "@/lib/obra-calendario";
+import { mesclarObservacoes } from "@/lib/obra-meta";
 
 interface Body {
   dataInicioPrevista?: string | null;
@@ -78,6 +79,12 @@ export async function PATCH(
     }
   }
 
+  // O calendário já manda o #OBRA_META junto; mesmo assim o do banco é a base.
+  const observacoesAtuais =
+    body.observacoes !== undefined
+      ? (await prisma.obra.findUnique({ where: { id }, select: { observacoes: true } }))?.observacoes
+      : null;
+
   try {
     const atualizada = await prisma.obra.update({
       where: { id },
@@ -93,7 +100,7 @@ export async function PATCH(
           body.prioridade && { prioridade: body.prioridade }),
         ...(body.status !== undefined && body.status && { status: body.status }),
         ...(body.observacoes !== undefined && {
-          observacoes: body.observacoes ?? null,
+          observacoes: mesclarObservacoes(observacoesAtuais, body.observacoes),
         }),
       },
     });

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
+import { textoObservacoes } from "@/lib/obra-meta";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -61,7 +62,7 @@ export function obraInitialValues(obra?: Partial<{
     status: obra?.status ?? "PLANEJAMENTO",
     dataInicioPrevista: toDateInput(obra?.dataInicioPrevista),
     dataFimPrevista: toDateInput(obra?.dataFimPrevista),
-    observacoes: obra?.observacoes ?? "",
+    observacoes: textoObservacoes(obra?.observacoes),
   };
 }
 

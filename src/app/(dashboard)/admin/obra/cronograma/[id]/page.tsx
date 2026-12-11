@@ -3,6 +3,7 @@
 import { use, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
+import { textoObservacoes } from "@/lib/obra-meta";
 import {
   ChevronLeft,
   Pencil,
@@ -223,10 +224,10 @@ export default function ObraDetalhePage({ params }: { params: Promise<{ id: stri
               <div className="text-sm">{obra.descricao}</div>
             </div>
           )}
-          {obra.observacoes && (
+          {textoObservacoes(obra.observacoes) && (
             <div className="md:col-span-3">
               <div className="text-xs text-muted-foreground">Observações</div>
-              <div className="text-sm whitespace-pre-wrap">{obra.observacoes}</div>
+              <div className="text-sm whitespace-pre-wrap">{textoObservacoes(obra.observacoes)}</div>
             </div>
           )}
         </CardContent>
