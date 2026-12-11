@@ -124,6 +124,17 @@ export interface InfosimplesRequest {
    * `consultarFatura`.
    */
   ultimoErro?: string | null;
+  /**
+   * `CpflCredential.documentoAcesso`: documento do perfil que funcionou da
+   * última vez. Se existir, a consulta já sai com ele (uma consulta só).
+   */
+  documentoAcesso?: string | null;
+  /**
+   * Chamado quando o documento de acesso muda: o que funcionou (gravar) ou
+   * null (o gravado não serve mais / não é preciso). Quem chama grava na
+   * credencial.
+   */
+  onDocumentoAcesso?: (documento: string | null) => unknown;
 }
 
 /**
@@ -192,9 +203,39 @@ export async function consultarFatura(
   params: InfosimplesRequest
 ): Promise<InfosimplesBillData[]> {
   const docCadastro = String(params.documentoTitular ?? "").replace(/\D/g, "");
-  if (portalJaPediuPerfil(params.ultimoErro) && (docCadastro.length === 11 || docCadastro.length === 14)) {
+  const docAcesso = String(params.documentoAcesso ?? "").replace(/\D/g, "");
+  const docValido = (d: string) => d.length === 11 || d.length === 14;
+  const lembrar = async (doc: string | null) => {
+    if ((doc ?? "") === docAcesso || !params.onDocumentoAcesso) return;
     try {
-      return await requisitarFatura(params, docCadastro);
+      await params.onDocumentoAcesso(doc);
+    } catch (e) {
+      console.error("[infosimples] falha ao gravar documento de acesso:", e);
+    }
+  };
+
+  if (docValido(docAcesso)) {
+    try {
+      return await requisitarFatura(params, docAcesso);
+    } catch (error) {
+      if (error instanceof InfosimplesApiError) {
+        // 612 = o documento gravado não abre mais esta instalação: esquece,
+        // e a próxima tentativa volta ao caminho normal.
+        if (error.code === 612) await lembrar(null);
+        error.errors = [
+          ...(error.errors ?? []),
+          `(consulta com o documento de acesso gravado ${docAcesso.slice(0, 3)}…)`,
+        ];
+      }
+      throw error;
+    }
+  }
+
+  if (portalJaPediuPerfil(params.ultimoErro) && docValido(docCadastro)) {
+    try {
+      const r = await requisitarFatura(params, docCadastro);
+      await lembrar(docCadastro);
+      return r;
     } catch (error) {
       if (error instanceof InfosimplesApiError) {
         error.errors = [
@@ -206,7 +247,9 @@ export async function consultarFatura(
     }
   }
   try {
-    return await requisitarFatura(params, null);
+    const r = await requisitarFatura(params, null);
+    await lembrar(null);
+    return r;
   } catch (error) {
     if (!(error instanceof InfosimplesApiError) || !pedeSelecaoDePerfil(error)) throw error;
     const doc = String(params.documentoTitular ?? "").replace(/\D/g, "");
@@ -220,7 +263,9 @@ export async function consultarFatura(
       throw error;
     }
     try {
-      return await requisitarFatura(params, doc);
+      const r = await requisitarFatura(params, doc);
+      await lembrar(doc);
+      return r;
     } catch (retryError) {
       if (retryError instanceof InfosimplesApiError) {
         retryError.errors = [

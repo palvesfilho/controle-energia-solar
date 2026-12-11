@@ -122,6 +122,9 @@ async function syncOne(alvo: SyncAlvo): Promise<SyncResultItem> {
       instalacao: credential.instalacao,
       documentoTitular: credential.consumerUnit?.cpfCnpj ?? credential.plant?.cpfCnpj,
       ultimoErro: credential.erroSync,
+      documentoAcesso: credential.documentoAcesso,
+      onDocumentoAcesso: (documentoAcesso) =>
+        prisma.cpflCredential.update({ where: credWhere, data: { documentoAcesso } }),
     });
 
     let syncedCount = 0;

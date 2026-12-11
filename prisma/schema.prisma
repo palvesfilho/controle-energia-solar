@@ -1167,6 +1167,10 @@ model CpflCredential {
   ultimaTentativaSync DateTime? @map("ultima_tentativa_sync")
   statusSync          String?   @map("status_sync") // "SUCCESS" | "ERROR" | "PENDING"
   erroSync            String?   @map("erro_sync")
+  // CPF/CNPJ do PERFIL do portal que abriu esta instalação na última consulta
+  // bem-sucedida (pode ser diferente do documento de cobrança). Com ele a
+  // consulta sai direto com o documento, sem gastar uma tentativa sem ele.
+  documentoAcesso     String?   @map("documento_acesso")
 
   active    Boolean  @default(true)
   createdAt DateTime @default(now()) @map("created_at")

@@ -80,6 +80,9 @@ export async function POST(
       instalacao: credential.instalacao,
       documentoTitular: credential.consumerUnit?.cpfCnpj,
       ultimoErro: credential.erroSync,
+      documentoAcesso: credential.documentoAcesso,
+      onDocumentoAcesso: (documentoAcesso) =>
+        prisma.cpflCredential.update({ where: { consumerUnitId: id }, data: { documentoAcesso } }),
     });
 
     if (!faturas || faturas.length === 0) {
