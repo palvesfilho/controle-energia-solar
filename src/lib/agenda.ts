@@ -116,7 +116,7 @@ export async function getTasksForWeek(start: Date, end: Date): Promise<AgendaTas
   // ─── 1) PAGAR_FATURA ──────────────────────────────────────────────────
   // 2 dias antes do vencimento, antecipando para sexta quando cair no fim de
   // semana. Source: ConsumerBill com vencimento perto da janela.
-  // DONE se pagoEm preenchido.
+  // DONE se pagoEm preenchido OU contaPaga=true (distribuidora já deu como paga).
   // Filtra ConsumerBill que pertence a UC de cliente Brasil Solar — só faturas
   // da usina (plantId != null) ou de UC do fluxo investidor (origem=PADRAO)
   // devem virar tarefa. UCs com origem BRASIL_SOLAR_TITULAR/BENEFICIARIA
@@ -147,6 +147,7 @@ export async function getTasksForWeek(start: Date, end: Date): Promise<AgendaTas
       id: true,
       vencimento: true,
       pagoEm: true,
+      contaPaga: true,
       valorTotal: true,
       mesReferencia: true,
       anoReferencia: true,
@@ -161,7 +162,9 @@ export async function getTasksForWeek(start: Date, end: Date): Promise<AgendaTas
     if (!vencimento) continue;
     const scheduled = previousBusinessDay(addDays(vencimento, -2));
     if (!isWithin(scheduled, windowStart, windowEnd)) continue;
-    const isDone = !!b.pagoEm;
+    // Concluída se registramos o pagamento (pagoEm) OU se a distribuidora já
+    // informa a conta como paga (contaPaga) — ex.: paga sem registro no Gestor.
+    const isDone = !!b.pagoEm || b.contaPaga;
     const isOverdue = !isDone && vencimento < today;
     const nomeRef =
       b.consumerUnit?.nome ??
