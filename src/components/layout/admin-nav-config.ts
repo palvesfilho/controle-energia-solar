@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   Plug,
   Receipt,
+  HandCoins,
   SunMedium,
   FolderTree,
   MapPin,
@@ -161,6 +162,7 @@ export const adminNavItems: NavEntry[] = [
     children: [
       { kind: "leaf", module: "assoc", section: "faturamento", title: "Usinas", href: "/admin/faturamento/usinas", icon: Building2 },
       { kind: "leaf", module: "assoc", section: "faturamento", title: "Unidades Consumidoras", href: "/admin/faturamento/unidades-consumidoras", icon: Plug },
+      { kind: "leaf", module: "assoc", section: "faturamento", title: "Cobranças avulsas", href: "/admin/faturamento/cobrancas-avulsas", icon: HandCoins },
       { kind: "leaf", module: "assoc", section: "faturamento", title: "Fechamento Investidores", href: "/admin/faturamento/fechamentos-investidor", icon: CalendarCheck },
       { kind: "leaf", module: "assoc", section: "faturamento", title: "Fechamento Financeiro", href: "/admin/faturamento/fechamento-financeiro", icon: TrendingUp },
     ],

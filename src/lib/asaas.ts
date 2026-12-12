@@ -233,6 +233,17 @@ export interface AsaasPaymentListItem {
   externalReference: string | null;
   invoiceUrl?: string | null;
   deleted?: boolean;
+  dateCreated?: string | null; // YYYY-MM-DD
+  /** Id do parcelamento, quando a cobrança é parcela. */
+  installment?: string | null;
+}
+
+/**
+ * Lê UMA cobrança no formato da listagem (só leitura). Cobrança excluída no
+ * Asaas continua respondendo, com `deleted: true`.
+ */
+export async function getPaymentItem(id: string): Promise<AsaasPaymentListItem> {
+  return asaasFetch<AsaasPaymentListItem>(`/payments/${id}`, { method: "GET" });
 }
 
 /**

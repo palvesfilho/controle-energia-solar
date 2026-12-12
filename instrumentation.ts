@@ -29,6 +29,11 @@ export async function register() {
   const { registrarLembretesScheduler } = await import("@/lib/cobranca-lembretes-scheduler");
   registrarLembretesScheduler();
 
+  // Varredura diária das cobranças AVULSAS do Asaas (criadas fora do sistema),
+  // 7h BRT. Guardas próprias; também antes do `return` do alert-scheduler.
+  const { registrarCobrancasAvulsasScheduler } = await import("@/lib/cobrancas-avulsas-scheduler");
+  registrarCobrancasAvulsasScheduler();
+
   if (process.env.DISABLE_ALERT_SCHEDULER === "1") return;
 
   const g = globalThis as GlobalWithFlag;

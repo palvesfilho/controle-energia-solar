@@ -12,6 +12,21 @@ import {
   ativarAcessoPorCobranca,
 } from "@/lib/brasil-solar-acesso";
 import { enviarConviteCadastroCliente } from "@/lib/clerk-invite";
+import { sincronizarCobrancaAvulsaPorId } from "@/lib/cobrancas-avulsas";
+
+/**
+ * Cobrança sem fatura no sistema (criada direto no painel do Asaas, ou plano do
+ * Portal): espelha na tabela de cobranças avulsas. NUNCA derruba o webhook —
+ * erro aqui só vira log; a varredura diária das 7h corrige depois.
+ */
+async function espelharAvulsa(paymentId: string, event: string): Promise<void> {
+  try {
+    const r = await sincronizarCobrancaAvulsaPorId(paymentId);
+    if (r !== "de-fatura") console.log(`[asaas-webhook] avulsa ${paymentId} (${event}): ${r}`);
+  } catch (e) {
+    console.warn(`[asaas-webhook] avulsa ${paymentId} não espelhada:`, e instanceof Error ? e.message : e);
+  }
+}
 
 // Eventos do Asaas que significam pagamento confirmado.
 const EVENTOS_PAGOS = new Set([
@@ -68,6 +83,7 @@ export async function POST(req: NextRequest) {
   // Roteado ANTES da lógica de faturas de UC. Só ativa em pagamento confirmado;
   // demais eventos são apenas reconhecidos (suspensão por inadimplência = Fase 4).
   if (payment.externalReference?.startsWith(ACESSO_REF_PREFIX)) {
+    await espelharAvulsa(payment.id, event);
     if (!EVENTOS_PAGOS.has(event)) {
       return NextResponse.json({ ok: true, event, ignored: "acesso: evento não-pago" });
     }
@@ -149,8 +165,9 @@ export async function POST(req: NextRequest) {
   }
 
   if (!billing) {
-    console.warn(`[asaas-webhook] cobrança não encontrada para payment ${payment.id}`);
-    return NextResponse.json({ ok: true, ignored: "billing not found" });
+    // Não é de nenhuma fatura de UC: é cobrança avulsa, criada fora do sistema.
+    await espelharAvulsa(payment.id, event);
+    return NextResponse.json({ ok: true, avulsa: true });
   }
 
   const mapping = EVENT_TO_STATUS[event];

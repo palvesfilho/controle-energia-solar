@@ -515,11 +515,53 @@ model Consumer {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  plants        ConsumerPlant[]
-  monthly       ConsumerMonthly[]
-  consumerUnits ConsumerUnit[]
+  plants           ConsumerPlant[]
+  monthly          ConsumerMonthly[]
+  consumerUnits    ConsumerUnit[]
+  cobrancasAvulsas CobrancaAvulsa[]
 
   @@map("consumers")
+}
+
+/// Cobrança criada no Asaas SEM fatura de UC no sistema (direto no painel do
+/// Asaas: acordos de dívida, parcelamentos, plano do Portal…). Espelho do
+/// Asaas — quem manda é o Asaas; atualizada pelo webhook (na hora) e por uma
+/// varredura diária completa (lib/cobrancas-avulsas.ts). Criada em 12/12/2026.
+model CobrancaAvulsa {
+  id                String    @id @default(cuid())
+  asaasPaymentId    String    @unique @map("asaas_payment_id")
+  asaasCustomerId   String    @map("asaas_customer_id")
+  /// Nome do pagador como está no Asaas.
+  clienteNome       String?   @map("cliente_nome")
+  /// Só dígitos.
+  cpfCnpj           String?   @map("cpf_cnpj")
+  /// Cliente do gestor achado pelo CPF/CNPJ; null = "cliente não cadastrado".
+  consumerId        String?   @map("consumer_id")
+  consumer          Consumer? @relation(fields: [consumerId], references: [id], onDelete: SetNull)
+  /// MANUAL (criada no painel) | ACESSO_PORTAL (plano do Portal, bs-acesso:…)
+  origem            String    @default("MANUAL")
+  descricao         String?
+  valor             Float
+  valorLiquido      Float?    @map("valor_liquido")
+  formaPagamento    String?   @map("forma_pagamento")
+  /// Status cru do Asaas (PENDING, OVERDUE, RECEIVED, CONFIRMED, REFUNDED…).
+  status            String
+  vencimento        DateTime  @db.Date
+  pagoEm            DateTime? @map("pago_em") @db.Date
+  invoiceUrl        String?   @map("invoice_url")
+  externalReference String?   @map("external_reference")
+  /// Id do parcelamento no Asaas, quando a cobrança é parcela.
+  parcelamentoId    String?   @map("parcelamento_id")
+  /// Sumiu do Asaas (excluída lá). Fica registrada, fora das contas.
+  removida          Boolean   @default(false)
+  criadaNoAsaasEm   DateTime? @map("criada_no_asaas_em") @db.Date
+  sincronizadaEm    DateTime  @map("sincronizada_em")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  @@index([consumerId])
+  @@index([status, vencimento])
+  @@map("cobrancas_avulsas")
 }
 
 model ConsumerUnit {
@@ -744,17 +786,17 @@ model ConsumerUnitBilling {
   valorEconomia   Float? @map("valor_economia") // R$ economia gerada
   valorCobranca   Float? @map("valor_cobranca") // R$ a cobrar do consumidor
 
-  dataVencimento DateTime? @map("data_vencimento")
+  dataVencimento       DateTime? @map("data_vencimento")
   // true = a data foi DIGITADA pelo operador (Salvar / emissão) e difere da
   // que a regra da UC calcularia. O recálculo da fatura (sync, reparse,
   // conferência) preserva a data digitada em vez de voltar ao padrão.
-  dataVencimentoManual Boolean @default(false) @map("data_vencimento_manual")
+  dataVencimentoManual Boolean   @default(false) @map("data_vencimento_manual")
   // true = o valorCobranca foi DIGITADO pelo operador (Editar da lista do mês).
   // O recálculo (sync, reparse, troca de cadastro) e a trava de valor
   // desatualizado na emissão preservam o valor digitado. Apagar o valor
   // devolve o controle ao cálculo. Ver lib/cobranca-recalculo.ts.
-  valorCobrancaManual  Boolean @default(false) @map("valor_cobranca_manual")
-  observacoes    String?
+  valorCobrancaManual  Boolean   @default(false) @map("valor_cobranca_manual")
+  observacoes          String?
 
   // Status: PENDENTE → ENVIADO_ASAAS → PARCIALMENTE_PAGO → PAGO | ATRASADO | CANCELADO
   // PARCIALMENTE_PAGO: cobrança parcelada com pelo menos 1 parcela paga, mas ainda há parcelas em aberto.
