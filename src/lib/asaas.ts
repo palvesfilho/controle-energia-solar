@@ -217,6 +217,49 @@ export async function getPayment(id: string): Promise<AsaasPayment> {
   return asaasFetch<AsaasPayment>(`/payments/${id}`, { method: "GET" });
 }
 
+/** Cobrança como vem na LISTAGEM do Asaas (só os campos que o sistema lê). */
+export interface AsaasPaymentListItem {
+  id: string;
+  customer: string;
+  value: number;
+  netValue?: number;
+  status: string;
+  billingType: string;
+  dueDate: string; // YYYY-MM-DD
+  paymentDate: string | null;
+  clientPaymentDate: string | null;
+  confirmedDate?: string | null;
+  description: string | null;
+  externalReference: string | null;
+  invoiceUrl?: string | null;
+  deleted?: boolean;
+}
+
+/**
+ * Lista TODAS as cobranças que casam com o filtro (pagina sozinha, 100 por vez).
+ * Só leitura. Filtros na sintaxe da API, ex.: { "dueDate[ge]": "2026-12-01" }.
+ * Inclui as criadas direto no painel do Asaas — não só as do sistema.
+ */
+export async function listPayments(
+  filtros: Record<string, string>,
+): Promise<AsaasPaymentListItem[]> {
+  const out: AsaasPaymentListItem[] = [];
+  for (let offset = 0; offset < 20_000; offset += 100) {
+    const qs = new URLSearchParams({ ...filtros, limit: "100", offset: String(offset) });
+    const r = await asaasFetch<{ data: AsaasPaymentListItem[]; hasMore: boolean }>(
+      `/payments?${qs.toString()}`,
+      { method: "GET" },
+    );
+    out.push(...(r.data ?? []));
+    if (!r.hasMore) break;
+  }
+  return out;
+}
+
+export async function getCustomer(id: string): Promise<AsaasCustomer> {
+  return asaasFetch<AsaasCustomer>(`/customers/${id}`, { method: "GET" });
+}
+
 export interface AsaasDeleteResult {
   deleted: boolean;
   id: string;

@@ -13,6 +13,8 @@ const PATH_SECTIONS: Array<[string, AdminSection]> = [
   ["/admin/agenda", "agenda"],
   // Painel do Dia: mesma permissão da Agenda — é o resumo dela e das filas.
   ["/admin/painel-do-dia", "agenda"],
+  // Fluxo de Caixa: dinheiro da Associação — mesma permissão do Faturamento.
+  ["/admin/fluxo-caixa", "faturamento"],
   ["/admin/investidores", "investidores"],
   ["/admin/usinas", "investidores"],
   ["/admin/consumidores", "clientes"],
