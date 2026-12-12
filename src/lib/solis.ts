@@ -303,9 +303,143 @@ interface RawDia {
   energyStr?: string;
 }
 
+// ------------------------------------------------------------
+// Reserva pelo INVERSOR — medido em 12/12/2026 (usina EDGAR)
+// ------------------------------------------------------------
+// O resumo diário da Solis (`stationMonth`, e também o `inverterMonth`) NÃO é
+// refeito quando o datalogger reenvia dados guardados: no EDGAR faltavam
+// 19–28/11 e 1–8/12, e 29–30/11 vinham com 0, mas o `inverterDay` tinha os
+// pontos de todos esses dias (eToday 135,8 e 144,1 em 29–30/11; contador
+// eTotal contínuo, batendo com o visor do inversor em 11/12). Por isso, todo
+// dia PASSADO que o resumo omite ou zera é buscado no detalhe de cada inversor.
+
+interface RawInversor {
+  id?: string;
+  sn?: string;
+  fisGenerateTime?: number | string;
+}
+
+interface RawPontoInversor {
+  eToday?: number | string;
+}
+
+interface Inversor {
+  id: string;
+  sn: string;
+  /** Primeiro dado gerado (ms) — antes disso o inversor não existia. */
+  inicio: number | null;
+}
+
+const TTL_CACHE_MS = 6 * 3_600_000;
+const cacheInversores = new Map<string, { em: number; v: Inversor[] }>();
+const cacheDiaInversor = new Map<string, { em: number; v: number | null }>();
+
+async function listarInversores(stationId: string): Promise<Inversor[]> {
+  const c = cacheInversores.get(stationId);
+  if (c && Date.now() - c.em < TTL_CACHE_MS) return c.v;
+  const d = await solisFetch<{ page?: { records?: RawInversor[] } } | null>("/v1/api/inverterList", {
+    stationId,
+    pageNo: 1,
+    pageSize: 100,
+  });
+  const v: Inversor[] = [];
+  for (const r of d?.page?.records ?? []) {
+    if (!r.id || !r.sn) continue;
+    const ini = num(r.fisGenerateTime);
+    v.push({ id: String(r.id), sn: String(r.sn), inicio: Number.isFinite(ini) && ini > 0 ? ini : null });
+  }
+  cacheInversores.set(stationId, { em: Date.now(), v });
+  return v;
+}
+
+/**
+ * kWh de UM inversor num dia BRT ("YYYY-MM-DD"), pelo maior `eToday` dos
+ * pontos do dia. `null` = sem pontos (datalogger mudo) — não é zero.
+ */
+async function energiaDiaInversor(inv: Inversor, dia: string): Promise<number | null> {
+  const chave = `${inv.id}|${dia}`;
+  const c = cacheDiaInversor.get(chave);
+  if (c && Date.now() - c.em < TTL_CACHE_MS) return c.v;
+  const pts = await solisFetch<RawPontoInversor[] | null>("/v1/api/inverterDay", {
+    id: inv.id,
+    sn: inv.sn,
+    money: "BRL",
+    time: dia,
+    timeZone: -3,
+  });
+  let max: number | null = null;
+  for (const p of pts ?? []) {
+    // `eToday` do ponto vem em kWh, sem *Str/*Pec (medido: 72,1 = eToday do dia).
+    const v = num(p.eToday);
+    if (Number.isFinite(v) && v >= 0 && (max == null || v > max)) max = v;
+  }
+  cacheDiaInversor.set(chave, { em: Date.now(), v: max });
+  return max;
+}
+
+/** "YYYY-MM-DD" de hoje em BRT (UTC−3). */
+function hojeBrt(): string {
+  return new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 10);
+}
+
+/**
+ * Completa pelo inversor os dias passados do mês que o resumo omitiu ou zerou.
+ * Só substitui quando TODOS os inversores da usina responderam o dia — soma
+ * parcial gravaria geração a menos como se fosse o dia inteiro.
+ */
+async function completarPeloInversor(
+  plantId: string,
+  year: number,
+  month: number,
+  resumo: DailyGeneration[],
+): Promise<DailyGeneration[]> {
+  const hoje = hojeBrt();
+  const mes = `${year}-${String(month).padStart(2, "0")}`;
+  if (`${mes}-01` >= hoje) return resumo;
+
+  const porDia = new Map(resumo.map((d) => [d.day, d]));
+  const diasNoMes = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const candidatos: number[] = [];
+  for (let day = 1; day <= diasNoMes; day++) {
+    if (`${mes}-${String(day).padStart(2, "0")}` >= hoje) break;
+    const r = porDia.get(day);
+    if (!r || r.energyKwh <= 0) candidatos.push(day);
+  }
+  if (!candidatos.length) return resumo;
+
+  const inversores = await listarInversores(plantId);
+  if (!inversores.length) return resumo;
+  const inicios = inversores.map((i) => i.inicio).filter((x): x is number => x != null);
+  // Dia BRT em que o primeiro inversor começou a gerar.
+  const inicioUsina = inicios.length
+    ? new Date(Math.min(...inicios) - 3 * 3_600_000).toISOString().slice(0, 10)
+    : null;
+
+  for (const day of candidatos) {
+    const dia = `${mes}-${String(day).padStart(2, "0")}`;
+    if (inicioUsina && dia < inicioUsina) continue;
+    let soma = 0;
+    let completo = true;
+    for (const inv of inversores) {
+      const kwh = await energiaDiaInversor(inv, dia);
+      if (kwh == null) {
+        completo = false;
+        break;
+      }
+      soma += kwh;
+    }
+    if (!completo) continue;
+    const atual = porDia.get(day);
+    if (atual && soma <= atual.energyKwh) continue;
+    porDia.set(day, { day, date: new Date(Date.UTC(year, month - 1, day, 12, 0, 0)), energyKwh: soma });
+  }
+  return [...porDia.values()].sort((a, b) => a.day - b.day);
+}
+
 /**
  * Geração diária de um mês. Dia sem linha na Solis NÃO entra (não vira zero):
- * ausência de dado não é ausência de sol.
+ * ausência de dado não é ausência de sol. Dia passado omitido/zerado no resumo
+ * é completado pelo detalhe do inversor (ver `completarPeloInversor`).
  */
 export async function getDailyGeneration(
   plantId: string,
@@ -327,7 +461,14 @@ export async function getDailyGeneration(
     if (!Number.isFinite(day) || !Number.isFinite(kwh)) continue;
     out.push({ day, date: new Date(Date.UTC(year, month - 1, day, 12, 0, 0)), energyKwh: kwh });
   }
-  return out.sort((a, b) => a.day - b.day);
+  out.sort((a, b) => a.day - b.day);
+  try {
+    return await completarPeloInversor(plantId, year, month, out);
+  } catch (e) {
+    // Reserva falhou: segue com o resumo (o que já era o comportamento antes).
+    console.warn(`[solis] ${plantId} ${mes}: reserva pelo inversor falhou — ${e instanceof Error ? e.message : e}`);
+    return out;
+  }
 }
 
 export async function getMonthlyTotal(
