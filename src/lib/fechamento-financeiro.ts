@@ -1,4 +1,6 @@
 import { prisma } from "@/lib/prisma";
+import { diffDaysOnly, startOfDayInstant, todayInBrasil } from "@/lib/date-only";
+import { avulsasVencidas, whereFaturaEmAtraso } from "@/lib/inadimplencia";
 
 // ============================================================
 // Cálculo do Fechamento Financeiro (DRE) — regime de CAIXA.
@@ -34,7 +36,10 @@ export interface InadimplenciaFaixa {
 
 export interface InadimplenciaFatura {
   id: string;
+  /** Vazio na cobrança avulsa do Asaas (não é de UC). */
   consumerUnitId: string;
+  /** Boleto criado direto no Asaas, sem fatura de UC. */
+  avulsa?: boolean;
   ucCodigo: string | null;
   consumidorNome: string | null;
   ano: number;
@@ -209,16 +214,18 @@ async function getTaxRateVigente(ano: number, mes: number) {
 }
 
 async function getInadimplencia(
-  hoje: Date,
   receitaMes: number,
 ): Promise<InadimplenciaResumo> {
-  // Snapshot atual: faturas com dataVencimento < hoje, ainda sem pagoEm,
-  // não canceladas, com valor cobrado.
+  // Snapshot atual pela regra ÚNICA de inadimplência (lib/inadimplencia.ts),
+  // a mesma do Painel do Dia: fatura EMITIDA, vencida e não paga + boletos
+  // avulsos do Asaas vencidos. Até 12/12/2026 contava também fatura nunca
+  // emitida (o cliente nem recebeu o boleto) — R$ 245 mil de estoque antigo.
+  const hojeData = todayInBrasil();
+  const inicioHoje = startOfDayInstant(hojeData);
+  const avulsas = await avulsasVencidas(hojeData);
   const rows = await prisma.consumerUnitBilling.findMany({
     where: {
-      pagoEm: null,
-      dataVencimento: { lt: hoje, not: null },
-      status: { notIn: ["CANCELADO", "PAGO"] },
+      ...whereFaturaEmAtraso(inicioHoje),
       valorCobranca: { not: null, gt: 0 },
     },
     select: {
@@ -248,21 +255,22 @@ async function getInadimplencia(
   const faturas: InadimplenciaFatura[] = [];
   let total = 0;
 
-  for (const r of rows) {
-    if (!r.dataVencimento || !r.valorCobranca) continue;
-    const diasAtraso = Math.floor(
-      (hoje.getTime() - r.dataVencimento.getTime()) / (1000 * 60 * 60 * 24),
-    );
-    if (diasAtraso < 1) continue;
-    const valor = r.valorCobranca;
+  const naFaixa = (diasAtraso: number, valor: number) => {
     total += valor;
-
     let bucket = "90+ dias";
     if (diasAtraso <= 30) bucket = "1-30 dias";
     else if (diasAtraso <= 60) bucket = "31-60 dias";
     else if (diasAtraso <= 90) bucket = "61-90 dias";
     faixas[bucket].qtd += 1;
     faixas[bucket].valor += valor;
+  };
+
+  for (const r of rows) {
+    if (!r.valorCobranca) continue;
+    // Status ATRASADO sem data de vencimento gravada: entra, com 0 dia.
+    const diasAtraso = r.dataVencimento ? Math.max(0, diffDaysOnly(r.dataVencimento, hojeData)) : 0;
+    const valor = r.valorCobranca;
+    naFaixa(diasAtraso, valor);
 
     faturas.push({
       id: r.id,
@@ -272,7 +280,24 @@ async function getInadimplencia(
       ano: r.ano,
       mes: r.mes,
       valorCobranca: valor,
-      dataVencimento: r.dataVencimento.toISOString(),
+      dataVencimento: r.dataVencimento?.toISOString() ?? null,
+      diasAtraso,
+    });
+  }
+
+  for (const a of avulsas) {
+    const diasAtraso = Math.max(0, diffDaysOnly(a.vencimento, hojeData));
+    naFaixa(diasAtraso, a.valor);
+    faturas.push({
+      id: `avulsa:${a.id}`,
+      consumerUnitId: "",
+      avulsa: true,
+      ucCodigo: null,
+      consumidorNome: a.consumer?.name ?? a.clienteNome ?? "Pagador do Asaas",
+      ano: a.vencimento.getUTCFullYear(),
+      mes: a.vencimento.getUTCMonth() + 1,
+      valorCobranca: a.valor,
+      dataVencimento: a.vencimento.toISOString(),
       diasAtraso,
     });
   }
@@ -409,7 +434,6 @@ export async function calcularFechamentoFinanceiro(
   ano: number,
   mes: number,
 ): Promise<DreResultado> {
-  const hoje = new Date();
 
   const [
     receitaAsaas,
@@ -479,7 +503,7 @@ export async function calcularFechamentoFinanceiro(
   }
   for (const a of atencoesExtras) alertas.push(a);
 
-  const inadimplencia = await getInadimplencia(hoje, receitaBruta);
+  const inadimplencia = await getInadimplencia(receitaBruta);
   if (inadimplencia.total > 0) {
     alertas.push(
       `Inadimplência atual: ${formatBRLPlain(inadimplencia.total)} em ${inadimplencia.qtdTotal} fatura(s) — ${inadimplencia.pctSobreReceita.toFixed(1)}% da receita bruta do mês.`,

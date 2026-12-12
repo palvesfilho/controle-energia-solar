@@ -21,6 +21,7 @@ import { precisaConferenciaManual, type SituacaoProtocolo } from "./rge-protocol
 import { ucsQueJaCompensaram } from "./uc-trava-faturamento";
 import { SEM_UC_BRASIL_SOLAR } from "./uc-origem";
 import { formatCodigoUc } from "./uc-codigo";
+import { avulsasVencidas, whereFaturaEmAtraso } from "./inadimplencia";
 
 /**
  * Painel do Dia — a tela de entrada do módulo Associação.
@@ -210,6 +211,7 @@ export async function getPainelDoDia(): Promise<PainelDoDia> {
     cobrancasPendentes,
     cobrancasEmAtraso,
     novidades,
+    avulsasEmAtraso,
   ] = await Promise.all([
     Promise.all(janelas.map((j) => getTasksForWeek(j.inicio, j.fim))),
 
@@ -260,14 +262,10 @@ export async function getPainelDoDia(): Promise<PainelDoDia> {
       },
     }),
 
-    // Mesma definição de atraso do card "Inadimplência" da Gestora de Energia
-    // (admin/page.tsx): atraso é o FATO — comunicada, não paga, vencida.
+    // Regra única de inadimplência (lib/inadimplencia.ts), a mesma do
+    // Fechamento Financeiro: atraso é o FATO — emitida, não paga, vencida.
     prisma.consumerUnitBilling.findMany({
-      where: {
-        status: { notIn: ["CANCELADO", "PENDENTE", "PAGO", "PARCIALMENTE_PAGO"] },
-        pagoEm: null,
-        OR: [{ status: "ATRASADO" }, { dataVencimento: { lt: inicioHoje } }],
-      },
+      where: whereFaturaEmAtraso(inicioHoje),
       select: {
         id: true,
         ano: true,
@@ -282,6 +280,9 @@ export async function getPainelDoDia(): Promise<PainelDoDia> {
     }),
 
     contarNovidades(inicioHoje, inicioJanela),
+
+    // Boletos criados direto no Asaas (acordos, parcelamentos…), vencidos.
+    avulsasVencidas(hoje),
   ]);
 
   // ─── Filas vindas da Agenda ───────────────────────────────────────────
@@ -494,7 +495,15 @@ export async function getPainelDoDia(): Promise<PainelDoDia> {
     // Agrupa por CLIENTE (Consumer); UC sem cliente vinculado vale por si.
     const porCliente = new Map<
       string,
-      { nome: string; ucId: string; qtd: number; valor: number; diasMax: number; vencimento: Date | null }
+      {
+        nome: string;
+        ucId: string | null;
+        qtd: number;
+        qtdAvulsas: number;
+        valor: number;
+        diasMax: number;
+        vencimento: Date | null;
+      }
     >();
     for (const c of cobrancasEmAtraso) {
       const k = c.consumerUnit.consumerId ?? `uc:${c.consumerUnitId}`;
@@ -504,6 +513,7 @@ export async function getPainelDoDia(): Promise<PainelDoDia> {
         nome: c.consumerUnit.consumer?.name ?? c.consumerUnit.nome,
         ucId: c.consumerUnitId,
         qtd: 0,
+        qtdAvulsas: 0,
         valor: 0,
         diasMax: 0,
         vencimento: null,
@@ -514,6 +524,28 @@ export async function getPainelDoDia(): Promise<PainelDoDia> {
       g.diasMax = Math.max(g.diasMax, dias);
       porCliente.set(k, g);
     }
+    // Avulsas do Asaas: mesmo cliente quando o CPF/CNPJ bate com um cadastro;
+    // senão o pagador do Asaas vale por si ("cliente não cadastrado").
+    for (const a of avulsasEmAtraso) {
+      const k = a.consumerId ?? `asaas:${a.asaasCustomerId}`;
+      const dias = Math.max(0, diffDaysOnly(a.vencimento, hoje));
+      const g = porCliente.get(k) ?? {
+        nome: a.consumer?.name ?? `${a.clienteNome ?? "Pagador do Asaas"} (cliente não cadastrado)`,
+        ucId: null,
+        qtd: 0,
+        qtdAvulsas: 0,
+        valor: 0,
+        diasMax: 0,
+        vencimento: null,
+      };
+      if (!g.vencimento || a.vencimento < g.vencimento) g.vencimento = a.vencimento;
+      g.qtd += 1;
+      g.qtdAvulsas += 1;
+      g.valor += a.valor;
+      g.diasMax = Math.max(g.diasMax, dias);
+      porCliente.set(k, g);
+    }
+    const totalCobrancas = cobrancasEmAtraso.length + avulsasEmAtraso.length;
     const clientes = Array.from(porCliente.entries()).sort((a, b) => b[1].valor - a[1].valor);
     const faixa = (min: number, max: number) =>
       clientes.filter(([, g]) => g.diasMax >= min && g.diasMax <= max).length;
@@ -522,23 +554,30 @@ export async function getPainelDoDia(): Promise<PainelDoDia> {
       key: "INADIMPLENTES",
       titulo: "Clientes inadimplentes",
       instrucao:
-        "Cobrança emitida, vencida e não paga: entrar em contato com o cliente, do maior valor para o menor.",
+        "Cobrança emitida (fatura ou boleto avulso do Asaas), vencida e não paga: entrar em contato com o cliente, do maior valor para o menor.",
       total: clientes.length,
       atrasados: acima30,
       hoje: 0,
-      valor: cobrancasEmAtraso.reduce((s, c) => s + (c.valorCobranca ?? 0), 0),
-      base: `${plural(cobrancasEmAtraso.length, "cobrança vencida", "cobranças vencidas")} · até 15 dias: ${faixa(0, 15)} · 16 a 30: ${faixa(16, 30)} · mais de 30: ${acima30}`,
+      valor:
+        cobrancasEmAtraso.reduce((s, c) => s + (c.valorCobranca ?? 0), 0) +
+        avulsasEmAtraso.reduce((s, a) => s + a.valor, 0),
+      base: `${plural(totalCobrancas, "cobrança vencida", "cobranças vencidas")}${
+        avulsasEmAtraso.length ? ` (${avulsasEmAtraso.length} avulsa${avulsasEmAtraso.length > 1 ? "s" : ""} do Asaas)` : ""
+      } · até 15 dias: ${faixa(0, 15)} · 16 a 30: ${faixa(16, 30)} · mais de 30: ${acima30}`,
       aviso: null,
       href: "/admin/faturamento/unidades-consumidoras",
       rotuloData: "Vencida desde",
       itens: clientes.map(([k, g]) => ({
         id: k,
         titulo: g.nome,
-        detalhe: `${plural(g.qtd, "cobrança", "cobranças")} · até ${plural(g.diasMax, "dia", "dias")} de atraso`,
+        detalhe: `${plural(g.qtd, "cobrança", "cobranças")}${
+          g.qtdAvulsas ? ` (${g.qtdAvulsas} avulsa${g.qtdAvulsas > 1 ? "s" : ""} do Asaas)` : ""
+        } · até ${plural(g.diasMax, "dia", "dias")} de atraso`,
         tom: (g.diasMax > 30 ? "atrasado" : "normal") as TomItem,
         data: g.vencimento ? formatDateOnlyBR(g.vencimento) : null,
         valor: g.valor,
-        href: `/admin/unidades-consumidoras/${g.ucId}/editar`,
+        // Só avulsas (sem fatura de UC): abre a tela das cobranças avulsas.
+        href: g.ucId ? `/admin/unidades-consumidoras/${g.ucId}/editar` : "/admin/faturamento/cobrancas-avulsas",
       })),
     });
   }

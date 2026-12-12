@@ -33,8 +33,12 @@ import { dateOnlyKey, todayInBrasil } from "@/lib/date-only";
 
 export const KEY_ULTIMA_SYNC = "cobrancas-avulsas.ultimaSync";
 
-const RECEBIDO = new Set(["RECEIVED", "CONFIRMED", "RECEIVED_IN_CASH", "DUNNING_RECEIVED"]);
-const ABERTO = new Set(["PENDING", "OVERDUE", "AWAITING_RISK_ANALYSIS", "DUNNING_REQUESTED"]);
+/** Status do Asaas de cobrança paga. */
+export const STATUS_RECEBIDO_ASAAS = ["RECEIVED", "CONFIRMED", "RECEIVED_IN_CASH", "DUNNING_RECEIVED"];
+const RECEBIDO = new Set(STATUS_RECEBIDO_ASAAS);
+/** Status do Asaas de cobrança em aberto (ainda pode ser paga). */
+export const STATUS_ABERTO_ASAAS = ["PENDING", "OVERDUE", "AWAITING_RISK_ANALYSIS", "DUNNING_REQUESTED"];
+const ABERTO = new Set(STATUS_ABERTO_ASAAS);
 
 export type SituacaoAvulsa = "RECEBIDO" | "A_RECEBER" | "VENCIDO" | "CANCELADO";
 

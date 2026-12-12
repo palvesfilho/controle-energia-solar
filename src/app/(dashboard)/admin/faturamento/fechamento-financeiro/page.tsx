@@ -52,6 +52,8 @@ interface InadimplenciaFaixa {
 interface InadimplenciaFatura {
   id: string;
   consumerUnitId: string;
+  /** Boleto criado direto no Asaas, sem fatura de UC. */
+  avulsa?: boolean;
   ucCodigo: string | null;
   consumidorNome: string | null;
   ano: number;
@@ -887,7 +889,13 @@ export default function FechamentoFinanceiroPage() {
                       {dre.inadimplencia.faturas.map((f) => (
                         <TableRow key={f.id}>
                           <TableCell className="font-mono text-xs">
-                            {formatCodigoUc(f.ucCodigo) ?? "—"}
+                            {f.avulsa ? (
+                              <span className="rounded-full bg-violet-100 px-2 py-0.5 font-sans text-[10px] font-medium text-violet-800">
+                                avulsa · Asaas
+                              </span>
+                            ) : (
+                              (formatCodigoUc(f.ucCodigo) ?? "—")
+                            )}
                           </TableCell>
                           <TableCell className="truncate">
                             {f.consumidorNome ?? "—"}

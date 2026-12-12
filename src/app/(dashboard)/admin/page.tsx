@@ -7,6 +7,8 @@ import {
   taxaOcupacaoMediaFrota,
 } from "@/lib/taxa-ocupacao";
 import { SEM_UC_BRASIL_SOLAR } from "@/lib/uc-origem";
+import { contagemInadimplencia } from "@/lib/inadimplencia";
+import { startOfDayInstant, todayInBrasil } from "@/lib/date-only";
 
 /**
  * Dashboard da Gestora de Energia.
@@ -59,9 +61,7 @@ export default async function AdminPage() {
     faturamentoMensal,
     faturamentoPrevMonthCount,
     faturamentoAnual,
-    billingsEmAtraso,
-    billingsCobrados,
-    billingsNaoEmitidos,
+    inadimplencia,
     rateiosVigentes,
   ] = await Promise.all([
     // 1. Número de investidores
@@ -109,33 +109,16 @@ export default async function AdminPage() {
       select: { valorCobranca: true },
     }),
 
-    // 7. Inadimplência.
+    // 7. Inadimplência — regra ÚNICA (lib/inadimplencia.ts), a mesma do Painel
+    // do Dia e do Fechamento Financeiro (decisão do Paulo, 12/12/2026).
     //
     // 🔑 O numerador NÃO pode ser só `status: "ATRASADO"`: esse status só é
-    // gravado pelo webhook PAYMENT_OVERDUE do Asaas, e enquanto a emissão pelo
-    // Asaas não for o caminho de todas as cobranças o KPI fica preso em 0% —
-    // 0% por incapacidade estrutural, indistinguível de 0% por adimplência.
-    // Aqui atraso é o FATO: cobrança já comunicada, não paga, vencimento
-    // passado. O status do Asaas continua valendo quando existe (cobrança
-    // marcada ATRASADO sem data de vencimento cadastrada também conta).
-    prisma.consumerUnitBilling.count({
-      where: {
-        // PAGO/PARCIALMENTE_PAGO fora: 22 cobranças estão marcadas pagas sem
-        // `pagoEm` preenchido (baixa manual antiga) e virariam atraso falso.
-        status: {
-          notIn: ["CANCELADO", "PENDENTE", "PAGO", "PARCIALMENTE_PAGO"],
-        },
-        pagoEm: null,
-        OR: [{ status: "ATRASADO" }, { dataVencimento: { lt: now } }],
-      },
-    }),
-    // Denominador: só o que já foi efetivamente cobrado do cliente. PENDENTE
-    // é cobrança que nunca saiu daqui — falha de processo interno, não
+    // gravado pelo webhook PAYMENT_OVERDUE do Asaas. Atraso é o FATO: cobrança
+    // já comunicada, não paga, vencimento passado. Entram também os boletos
+    // avulsos criados direto no Asaas. Denominador: só o que chegou ao
+    // cliente — PENDENTE (nunca emitida) é falha de processo interno, não
     // inadimplência de cliente; entra no subtítulo, não na taxa.
-    prisma.consumerUnitBilling.count({
-      where: { status: { notIn: ["CANCELADO", "PENDENTE"] } },
-    }),
-    prisma.consumerUnitBilling.count({ where: { status: "PENDENTE" } }),
+    contagemInadimplencia(todayInBrasil(), startOfDayInstant(todayInBrasil())),
 
     // 8. Taxa de ocupação — vínculo UC↔usina pelo RATEIO VIGENTE.
     //    Este card lia `Plant.consumers` (ConsumerPlant), tabela legada com 2
@@ -169,6 +152,9 @@ export default async function AdminPage() {
 
   // Cálculo: Taxa de inadimplência. `null` quando nada foi cobrado ainda —
   // "—" é honesto, "0%" seria uma afirmação que os dados não sustentam.
+  const billingsEmAtraso = inadimplencia.faturasEmAtraso + inadimplencia.avulsasEmAtraso;
+  const billingsCobrados = inadimplencia.faturasCobradas + inadimplencia.avulsasCobradas;
+  const billingsNaoEmitidos = inadimplencia.faturasNuncaEmitidas;
   const taxaInadimplencia =
     billingsCobrados > 0 ? (billingsEmAtraso / billingsCobrados) * 100 : null;
 
@@ -213,7 +199,9 @@ export default async function AdminPage() {
   const subtituloInadimplencia = (() => {
     const base =
       billingsCobrados > 0
-        ? `${billingsEmAtraso} em atraso de ${billingsCobrados} cobradas`
+        ? `${billingsEmAtraso} em atraso de ${billingsCobrados} cobradas${
+            inadimplencia.avulsasCobradas > 0 ? ` (inclui ${inadimplencia.avulsasCobradas} avulsas do Asaas)` : ""
+          }`
         : "nenhuma cobrança emitida ainda";
     return billingsNaoEmitidos > 0
       ? `${base} · ${billingsNaoEmitidos} nunca emitidas`
