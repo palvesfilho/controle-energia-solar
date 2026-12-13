@@ -291,16 +291,42 @@ const MESES_OPTS = [
   { v: 10, l: "Outubro" }, { v: 11, l: "Novembro" }, { v: 12, l: "Dezembro" },
 ];
 
-// Emissão em LOTE desativada em 2026-07-28, quando o Asaas passou de sandbox para
-// produção. Um clique aqui dispara boleto REAL para todas as faturas do mês que
-// ainda não têm cobrança — sem prévia, sem limite, e a rota aceita meses passados
-// (03/2026 = 74 boletos / R$ 159 mil). As cobranças passam a ser feitas uma a uma
-// pela tela de detalhe da fatura.
-//
-// Para reativar, antes é preciso, em batch/asaas/route.ts: (1) confirmar na tela a
-// quantidade e o valor total, (2) bloquear meses anteriores ao corrente, e
-// (3) filtrar por status (hoje a query pega até fatura CANCELADA sem asaasChargeId).
-const LOTE_ASAAS_DESATIVADO = true;
+// COBRANÇA EM LOTE (13/12/2026, pedido do Paulo). Substitui o lote antigo
+// (batch/asaas), desligado desde 28/07: aquele emitia o mês INTEIRO num clique,
+// sem prévia e sem PDF/email. Este:
+//   • só cobra linhas MARCADAS na tela, e só as que o botão "Realizar Cobrança"
+//     da própria linha deixaria cobrar (`podeCobrarEmLote`) — logo, só do mês
+//     aberto na tela;
+//   • pede um vencimento ÚNICO (não pode estar no passado) e mostra quantidade
+//     e total antes de confirmar;
+//   • emite UMA A UMA pelo mesmo endpoint da linha (emitir-cobranca): mesmas
+//     travas, mesmo PDF e mesmo email ao cliente — 1 email por UC, inclusive
+//     para cliente com várias UCs (decisão do Paulo);
+//   • uma recusa não para o lote; o resultado sai linha a linha.
+const LOTE_MAX = 50;
+
+/**
+ * Linha que pode entrar na cobrança em lote: exatamente o estado em que a
+ * célula Ações mostra "Realizar Cobrança" HABILITADO (sem trava, validado,
+ * nunca emitida). Cancelada fica de fora de propósito: reemitir é uma a uma.
+ */
+function podeCobrarEmLote(r: Row): boolean {
+  const b = r.billing;
+  if (!b || b.asaasChargeId) return false;
+  if (r.status === "PAGO" || r.status === "CANCELADO") return false;
+  if (r.emImplantacao || r.contato.bloqueia || r.conferencia?.trava) return false;
+  if (!b.demonstrativoValidadoEm) return false;
+  return (b.valorCobranca ?? 0) > 0;
+}
+
+interface ResultadoLote {
+  billingId: string;
+  codigoUc: string;
+  nome: string;
+  valor: number;
+  situacao: "emitida" | "pulada" | "erro";
+  detalhe: string | null;
+}
 
 /** `5555999768597` → `(55) 99976-8597`. Só exibição. */
 function formatarTelefoneBR(e164: string): string {
@@ -388,8 +414,14 @@ export default function FaturamentoUCMesPage() {
   const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
   const [opening, setOpening] = useState<string | null>(null);
-  const [batchSending, setBatchSending] = useState(false);
-  const [batchType, setBatchType] = useState<"UNDEFINED" | "BOLETO" | "PIX" | "CREDIT_CARD">("BOLETO");
+  // Cobrança em lote: ids de billing marcados + janela de confirmação/resultado.
+  const [selecionados, setSelecionados] = useState<Set<string>>(new Set());
+  const [loteAberto, setLoteAberto] = useState(false);
+  const [loteVenc, setLoteVenc] = useState("");
+  const [loteTipo, setLoteTipo] = useState<"BOLETO" | "PIX" | "UNDEFINED">("BOLETO");
+  const [loteRodando, setLoteRodando] = useState(false);
+  const [loteProgresso, setLoteProgresso] = useState(0);
+  const [loteResultados, setLoteResultados] = useState<ResultadoLote[] | null>(null);
   const [cobrancaModal, setCobrancaModal] = useState<CobrancaModalState | null>(null);
   const [cobrancaBillingType, setCobrancaBillingType] =
     useState<"UNDEFINED" | "BOLETO" | "PIX" | "CREDIT_CARD">("BOLETO");
@@ -551,53 +583,106 @@ export default function FaturamentoUCMesPage() {
     }
   };
 
-  const handleBatchAsaas = async () => {
-    // Trava redundante ao `disabled` do botão: garante que nem um clique programático
-    // nem um render antigo consigam disparar a emissão em lote.
-    if (LOTE_ASAAS_DESATIVADO) return;
-    if (!parsed) return;
-    const pendentes = rows.filter(
-      (r) => r.billing && !!r.billing.valorCobranca && r.status === "PENDENTE",
-    );
-    if (pendentes.length === 0) {
-      toast.error("Nenhuma cobrança pendente com valor preenchido neste mês.");
+  /** Liga/desliga uma linha na seleção do lote (só linhas elegíveis). */
+  const alternarSelecao = (billingId: string) => {
+    setSelecionados((prev) => {
+      const n = new Set(prev);
+      if (n.has(billingId)) n.delete(billingId);
+      else n.add(billingId);
+      return n;
+    });
+  };
+
+  const abrirLote = () => {
+    setLoteResultados(null);
+    setLoteProgresso(0);
+    setLoteVenc("");
+    setLoteAberto(true);
+  };
+
+  const fecharLote = async () => {
+    if (loteRodando) return;
+    const houveEnvio = loteResultados != null;
+    setLoteAberto(false);
+    setLoteResultados(null);
+    if (houveEnvio) {
+      setSelecionados(new Set());
+      await refreshRows();
+    }
+  };
+
+  /**
+   * Emite as linhas marcadas UMA A UMA pelo endpoint da própria linha
+   * (emitir-cobranca): mesmas travas, mesmo PDF, mesmo email ao cliente.
+   * Sequencial de propósito — o pipeline gera PDF (Chromium) e manda email por
+   * cobrança; em paralelo isso sobrecarrega o servidor e o Resend.
+   */
+  const executarLote = async (alvo: Row[]) => {
+    if (loteRodando || alvo.length === 0) return;
+    if (!loteVenc || loteVenc < hojeSpYmd()) {
+      toast.error("Escolha uma data de vencimento a partir de hoje.");
       return;
     }
-    if (
-      !confirm(
-        `Enviar ${pendentes.length} cobrança(s) ao Asaas como ${batchType}? Cobranças já enviadas serão puladas.`,
-      )
-    ) {
+    if (alvo.length > LOTE_MAX) {
+      toast.error(`No máximo ${LOTE_MAX} cobranças por lote.`);
       return;
     }
-    setBatchSending(true);
+    setLoteRodando(true);
+    setLoteProgresso(0);
+    const resultados: ResultadoLote[] = [];
     try {
-      const res = await fetch("/api/billing/consumer-units/batch/asaas", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ano: parsed.ano,
-          mes: parsed.mesNum,
-          billingType: batchType,
-        }),
-      });
-      const d = await res.json();
-      if (!res.ok) {
-        toast.error("Erro no envio em lote", { description: d.detail || d.error });
-      } else {
-        const { summary } = d;
-        toast.success("Envio concluído", {
-          description: `${summary.ok} emitida(s), ${summary.skipped} pulada(s), ${summary.failed} falha(s).`,
-        });
-        const r2 = await fetch(
-          `/api/billing/consumer-units?ano=${parsed.ano}&mes=${parsed.mesNum}`,
-        );
-        const j = await r2.json();
-        setRows(Array.isArray(j) ? j : []);
+      for (const r of alvo) {
+        const b = r.billing!;
+        const base = {
+          billingId: b.id,
+          codigoUc: r.consumerUnit.codigoUc,
+          nome: r.consumerUnit.nome,
+          valor: b.valorCobranca ?? 0,
+        };
+        try {
+          const res = await fetch(
+            `/api/admin/faturamento/unidades-consumidoras/${b.id}/emitir-cobranca`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ billingType: loteTipo, dataVencimento: loteVenc }),
+            },
+          );
+          const d = await res.json().catch(() => ({}));
+          if (res.ok) {
+            resultados.push({
+              ...base,
+              situacao: "emitida",
+              detalhe: d.emailErro
+                ? `Cobrança emitida, mas o email falhou: ${d.emailErro}`
+                : d.emailEnviado
+                  ? "Email entregue ao cliente"
+                  : null,
+            });
+          } else {
+            resultados.push({
+              ...base,
+              situacao: d.skipped ? "pulada" : "erro",
+              detalhe: d.error || d.detail || d.skipped || `HTTP ${res.status}`,
+            });
+          }
+        } catch (err) {
+          resultados.push({
+            ...base,
+            situacao: "erro",
+            detalhe: err instanceof Error ? err.message : "Falha de rede",
+          });
+        }
+        setLoteProgresso(resultados.length);
       }
     } finally {
-      setBatchSending(false);
+      setLoteResultados(resultados);
+      setLoteRodando(false);
     }
+    const ok = resultados.filter((x) => x.situacao === "emitida").length;
+    const falhas = resultados.length - ok;
+    if (falhas === 0) toast.success(`${ok} cobrança(s) emitida(s) em lote`);
+    else toast.warning(`${ok} emitida(s), ${falhas} não emitida(s) — veja o resultado`);
   };
 
   const openCobrancaModal = (r: Row) => {
@@ -783,6 +868,28 @@ export default function FaturamentoUCMesPage() {
   }
 
   const filtered = filtro.filtrados;
+
+  // Lote: elegíveis na lista VISÍVEL (o "marcar todas" respeita o filtro) e
+  // marcadas que AINDA são elegíveis — se uma linha travou ou foi emitida
+  // depois de marcada, ela sai do lote sozinha.
+  const elegiveisVisiveis = filtered.filter(podeCobrarEmLote);
+  const todasVisiveisMarcadas =
+    elegiveisVisiveis.length > 0 &&
+    elegiveisVisiveis.every((r) => selecionados.has(r.billing!.id));
+  const loteAlvo = rows.filter(
+    (r) => podeCobrarEmLote(r) && selecionados.has(r.billing!.id),
+  );
+  const loteTotal = loteAlvo.reduce((s, r) => s + (r.billing?.valorCobranca ?? 0), 0);
+  const alternarTodasVisiveis = () => {
+    setSelecionados((prev) => {
+      const n = new Set(prev);
+      for (const r of elegiveisVisiveis) {
+        if (todasVisiveisMarcadas) n.delete(r.billing!.id);
+        else n.add(r.billing!.id);
+      }
+      return n;
+    });
+  };
 
   // Com filtro ativo os KPIs deixam de ser o retrato do mês. Dizer isso na tela
   // é o que impede a leitura errada no sentido contrário.
@@ -1246,34 +1353,21 @@ export default function FaturamentoUCMesPage() {
               aba="Cobranças"
               className="h-9"
             />
-            <select
-              value={batchType}
-              onChange={(e) => setBatchType(e.target.value as typeof batchType)}
-              disabled={LOTE_ASAAS_DESATIVADO || batchSending}
-              className={`${selectClass} disabled:opacity-50 disabled:cursor-not-allowed`}
-            >
-              <option value="PIX">PIX</option>
-              <option value="BOLETO">Boleto</option>
-              <option value="CREDIT_CARD">Cartão</option>
-              <option value="UNDEFINED">Cliente escolhe</option>
-            </select>
             <button
               type="button"
-              onClick={handleBatchAsaas}
-              disabled={LOTE_ASAAS_DESATIVADO || batchSending || rows.length === 0}
+              onClick={abrirLote}
+              disabled={loteAlvo.length === 0}
               title={
-                LOTE_ASAAS_DESATIVADO
-                  ? "Envio em lote desativado. Com o Asaas em produção, um clique aqui emitiria boleto real para todas as faturas do mês. Emita uma a uma pela tela de detalhe da fatura."
-                  : undefined
+                loteAlvo.length === 0
+                  ? "Marque as faturas prontas para cobrar (caixa à esquerda da linha) para cobrar várias de uma vez"
+                  : "Emitir as cobranças marcadas com o mesmo vencimento e enviar o email de cada uma"
               }
               className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-blue-600"
             >
               <Send className="h-4 w-4" />
-              {LOTE_ASAAS_DESATIVADO
-                ? "Envio em lote desativado"
-                : batchSending
-                  ? "Enviando..."
-                  : "Enviar pendentes ao Asaas"}
+              {loteAlvo.length === 0
+                ? "Cobrar em lote"
+                : `Cobrar em lote (${loteAlvo.length} · ${formatBRL(loteTotal)})`}
             </button>
           </div>
 
@@ -1286,6 +1380,21 @@ export default function FaturamentoUCMesPage() {
               <table className="w-full text-sm" data-tabela="faturamento-ucs-mes">
                 <thead>
                   <tr className="border-b text-muted-foreground">
+                    <th className="pl-3 pr-1 py-2 w-8" data-export="ignorar">
+                      <input
+                        type="checkbox"
+                        checked={todasVisiveisMarcadas}
+                        onChange={alternarTodasVisiveis}
+                        disabled={elegiveisVisiveis.length === 0}
+                        title={
+                          elegiveisVisiveis.length === 0
+                            ? "Nenhuma fatura desta lista está pronta para cobrar"
+                            : `Marcar todas as ${elegiveisVisiveis.length} faturas prontas para cobrar desta lista`
+                        }
+                        aria-label="Marcar todas as faturas prontas para cobrar"
+                        className="h-4 w-4 accent-blue-600 disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+                      />
+                    </th>
                     <th className="px-3 py-2 text-left font-medium text-xs uppercase tracking-wide">UC</th>
                     <th className="px-3 py-2 text-left font-medium text-xs uppercase tracking-wide">
                       Nome
@@ -1353,6 +1462,17 @@ export default function FaturamentoUCMesPage() {
                     ) : null;
                     return (
                       <tr key={r.consumerUnit.id} className="border-b last:border-0 hover:bg-muted/30 transition-colors">
+                        <td className="pl-3 pr-1 py-2.5" data-export="ignorar">
+                          {podeCobrarEmLote(r) && (
+                            <input
+                              type="checkbox"
+                              checked={selecionados.has(r.billing!.id)}
+                              onChange={() => alternarSelecao(r.billing!.id)}
+                              aria-label={`Incluir ${r.consumerUnit.nome} na cobrança em lote`}
+                              className="h-4 w-4 accent-blue-600 cursor-pointer"
+                            />
+                          )}
+                        </td>
                         <td className="px-3 py-2.5 font-mono text-xs">{formatCodigoUc(r.consumerUnit.codigoUc)}</td>
                         <td className="px-3 py-2.5 font-medium">{r.consumerUnit.nome}</td>
                         <td className="px-3 py-2.5 text-right tabular-nums">
@@ -1666,6 +1786,203 @@ export default function FaturamentoUCMesPage() {
           )}
         </CardContent>
       </Card>
+
+      {loteAberto && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => void fecharLote()}
+        >
+          <div
+            className="bg-background rounded-lg shadow-xl w-full max-w-2xl border max-h-[90vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-3 border-b">
+              <div>
+                <h2 className="text-base font-semibold">Cobrar em lote</h2>
+                <p className="text-xs text-muted-foreground">
+                  {formatMonthYear(parsed.mesNum, parsed.ano)} ·{" "}
+                  {loteResultados ? loteResultados.length : loteAlvo.length} cobrança(s)
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={loteRodando}
+                onClick={() => void fecharLote()}
+                className="p-1 rounded hover:bg-muted disabled:opacity-50"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {loteResultados ? (
+              /* RESULTADO — linha a linha, para o operador saber o que ficou de fora. */
+              <>
+                <div className="px-5 py-3 text-sm flex flex-wrap gap-x-4 gap-y-1 border-b">
+                  <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                    {loteResultados.filter((x) => x.situacao === "emitida").length} emitida(s)
+                  </span>
+                  <span className="text-amber-700 dark:text-amber-400 font-medium">
+                    {loteResultados.filter((x) => x.situacao === "pulada").length} pulada(s)
+                  </span>
+                  <span className="text-red-700 dark:text-red-400 font-medium">
+                    {loteResultados.filter((x) => x.situacao === "erro").length} com erro
+                  </span>
+                </div>
+                <div className="overflow-y-auto px-5 py-2">
+                  <table className="w-full text-sm">
+                    <tbody>
+                      {loteResultados.map((x) => (
+                        <tr key={x.billingId} className="border-b last:border-0 align-top">
+                          <td className="py-1.5 pr-2">
+                            {x.situacao === "emitida" ? (
+                              <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                            ) : x.situacao === "pulada" ? (
+                              <ShieldAlert className="h-4 w-4 text-amber-600" />
+                            ) : (
+                              <XCircle className="h-4 w-4 text-red-600" />
+                            )}
+                          </td>
+                          <td className="py-1.5 pr-2">
+                            <div className="font-medium">{x.nome}</div>
+                            <div className="font-mono text-xs text-muted-foreground">
+                              {formatCodigoUc(x.codigoUc)}
+                            </div>
+                            {x.detalhe && (
+                              <div
+                                className={`text-xs ${
+                                  x.situacao === "emitida" && !x.detalhe.includes("falhou")
+                                    ? "text-muted-foreground"
+                                    : "text-red-700 dark:text-red-400"
+                                }`}
+                              >
+                                {x.detalhe}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-1.5 text-right tabular-nums whitespace-nowrap">
+                            {formatBRL(x.valor)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="flex justify-end px-5 py-3 border-t">
+                  <button
+                    type="button"
+                    onClick={() => void fecharLote()}
+                    className="px-4 py-2 text-sm font-medium rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700"
+                  >
+                    Fechar
+                  </button>
+                </div>
+              </>
+            ) : (
+              /* CONFIRMAÇÃO — vencimento único, forma de pagamento, lista e total. */
+              <>
+                <div className="px-5 py-4 grid grid-cols-1 sm:grid-cols-2 gap-3 border-b">
+                  <label className="space-y-1">
+                    <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                      Vencimento (todas)
+                    </span>
+                    <input
+                      type="date"
+                      value={loteVenc}
+                      min={hojeSpYmd()}
+                      onChange={(e) => setLoteVenc(e.target.value)}
+                      disabled={loteRodando}
+                      className={`${selectClass} w-full`}
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                      Forma de pagamento
+                    </span>
+                    <select
+                      value={loteTipo}
+                      onChange={(e) => setLoteTipo(e.target.value as typeof loteTipo)}
+                      disabled={loteRodando}
+                      className={`${selectClass} w-full`}
+                    >
+                      <option value="BOLETO">Boleto</option>
+                      <option value="PIX">PIX</option>
+                      <option value="UNDEFINED">Cliente escolhe</option>
+                    </select>
+                  </label>
+                  <p className="sm:col-span-2 text-xs text-muted-foreground">
+                    Cada cobrança é emitida no Asaas com este vencimento (substitui a
+                    data do cadastro) e o cliente recebe o email com o PDF — um email
+                    por UC, também para quem tem mais de uma. Faturas que travarem
+                    (valor desatualizado, conferência, contato) ficam de fora e as
+                    outras seguem.
+                  </p>
+                  {loteAlvo.length > LOTE_MAX && (
+                    <p className="sm:col-span-2 text-xs font-medium text-red-700 dark:text-red-400">
+                      No máximo {LOTE_MAX} cobranças por lote — desmarque{" "}
+                      {loteAlvo.length - LOTE_MAX}.
+                    </p>
+                  )}
+                </div>
+                <div className="overflow-y-auto px-5 py-2">
+                  <table className="w-full text-sm">
+                    <tbody>
+                      {loteAlvo.map((r) => (
+                        <tr key={r.billing!.id} className="border-b last:border-0">
+                          <td className="py-1.5 pr-2">
+                            <div className="font-medium">{r.consumerUnit.nome}</div>
+                            <div className="text-xs text-muted-foreground">
+                              <span className="font-mono">{formatCodigoUc(r.consumerUnit.codigoUc)}</span>
+                              {r.consumerUnit.consumer?.name ? ` · ${r.consumerUnit.consumer.name}` : ""}
+                            </div>
+                          </td>
+                          <td className="py-1.5 text-right tabular-nums whitespace-nowrap">
+                            {formatBRL(r.billing!.valorCobranca ?? 0)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="flex items-center justify-between gap-3 px-5 py-3 border-t">
+                  <div className="text-sm">
+                    Total: <span className="font-semibold tabular-nums">{formatBRL(loteTotal)}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {loteRodando && (
+                      <span className="text-xs text-muted-foreground">
+                        Emitindo {Math.min(loteProgresso + 1, loteAlvo.length)} de {loteAlvo.length}…
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      disabled={loteRodando}
+                      onClick={() => void fecharLote()}
+                      className="px-4 py-2 text-sm font-medium rounded-lg hover:bg-muted disabled:opacity-50"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void executarLote(loteAlvo)}
+                      disabled={
+                        loteRodando ||
+                        !loteVenc ||
+                        loteVenc < hojeSpYmd() ||
+                        loteAlvo.length === 0 ||
+                        loteAlvo.length > LOTE_MAX
+                      }
+                      className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      <Send className="h-4 w-4" />
+                      {loteRodando ? "Emitindo…" : `Emitir ${loteAlvo.length} cobrança(s)`}
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {cobrancaModal && (
         <div
