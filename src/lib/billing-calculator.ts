@@ -26,7 +26,7 @@
  *                + consumoInstantâneo × preço kWh × percentInstantaneo (SEMPRE)
  *       `percentInstantaneo` é o % próprio do instantâneo (cadastro da UC);
  *       vazio → cai no percentCompensado, com aviso.
- *                + |devolPagamentoIndevido|
+ *       (SEM devolPagamentoIndevido — ver abaixo)
  *       Igual à PERCENTUAL_SOBRE_COMPENSADO (cliente paga a RGE direto), mas o
  *       instantâneo entra pela REGRA DA UC — não depende de a usina estar em
  *       USINA_CONSUMO_DESCONTADO. Pensada para a usina no telhado do cliente.
@@ -36,9 +36,11 @@
  *       lança oUC; exigir oUC deixava a cobrança inteira em branco (PRODUZA).
  *       Substituiu a antiga DESC_COMPENSADA (nunca implementada, 0 UCs).
  *
- * 💸 `devolPagamentoIndevido` entra ao FINAL da cobrança em TODAS as regras
- *    implementadas, inteiro e sem percentual: é dinheiro que a empresa já pagou
- *    à distribuidora e que ela está devolvendo na conta do cliente.
+ * 💸 `devolPagamentoIndevido` entra ao FINAL da cobrança, inteiro e sem
+ *    percentual, SÓ nas regras FAT_UNICA (e variante DIMARZARI): ali quem pagou
+ *    a conta antiga a maior foi a empresa. Em PERCENTUAL_SOBRE_COMPENSADO e
+ *    DESC_COMPENSADA_INSTANTEO o cliente paga a RGE direto — a devolução é
+ *    DELE e NÃO entra na cobrança (decisão do Paulo, 14/12/2026).
  *
  * Regra legada DESC_FATURA_COMPENSADA_DOMMO retorna null com mensagem
  * "ainda não implementada".
@@ -296,13 +298,16 @@ function calcularPercentualSobreCompensadoBase(
   // maior saiu do caixa da nossa empresa — a devolução é dela, não do cliente.
   // Por isso volta inteira, sem percentual nenhum em cima.
   //
-  // 🔑 Vale em TODAS as regras implementadas (decisão do Paulo em 22/08/2026),
-  // inclusive PERCENTUAL_SOBRE_COMPENSADO, onde não há repasse da conta da RGE.
-  // Fica registrada aqui a ressalva levantada na ocasião: nessa regra o cliente
-  // paga a distribuidora direto, então quem pagou a conta antiga pode ter sido
-  // ele. Se algum caso desses aparecer, é aqui que se separa.
+  // 🔑 Vale SÓ nas regras FAT_UNICA (somarValorTotal = true), onde a empresa
+  // paga a conta da RGE. Em PERCENTUAL_SOBRE_COMPENSADO e
+  // DESC_COMPENSADA_INSTANTEO o cliente paga a distribuidora direto: a
+  // devolução é dele e NÃO entra (decisão do Paulo, 14/12/2026 — antes, desde
+  // 22/08/2026, somava em todas). Fica null para a economia (billing-populate)
+  // também não descontá-la.
   const devolPagamentoIndevidoValor =
-    bill.devolPagamentoIndevido != null ? Math.abs(bill.devolPagamentoIndevido) : null;
+    somarValorTotal && bill.devolPagamentoIndevido != null
+      ? Math.abs(bill.devolPagamentoIndevido)
+      : null;
 
   // 7) Soma final.
   let valorCobrado: number | null = null;
