@@ -44,6 +44,8 @@ interface SyncResultItem {
   skipReason?: string;
   /** True quando a consulta chegou a bater na Infosimples (consome saldo). */
   apiCalled?: boolean;
+  /** `code` do InfosimplesApiError, quando a falha veio da Infosimples. */
+  errorCode?: number;
 }
 
 // Dias de folga após a data da próxima leitura antes da fatura aparecer no portal.
@@ -54,6 +56,13 @@ const DIAS_APOS_LEITURA = 2;
 // sequência com o mesmo código e o lote inteiro vira saldo queimado sem
 // nenhuma fatura baixada.
 const MAX_FALHAS_CONSECUTIVAS = 5;
+
+// Erros que dizem respeito a UMA credencial/UC, não à origem: não contam pro
+// disjuntor (nem zeram a contagem). 15/12/2026: 3× 612 ("nenhum perfil com o
+// CPF/CNPJ") + 2× 620 ("completar o cadastro no site", login casadopastel)
+// derrubaram o lote e 99 UCs ficaram sem consulta — com a RGE no ar.
+// Mesmo critério de scripts/_sync-faltantes.ts.
+const ERROS_DA_CREDENCIAL = new Set([612, 620]);
 
 async function persistPdf(
   alvo: SyncAlvo,
@@ -267,6 +276,7 @@ async function syncOne(alvo: SyncAlvo): Promise<SyncResultItem> {
       synced: 0,
       error: msg,
       apiCalled: true,
+      errorCode: error instanceof InfosimplesApiError ? error.code : undefined,
     };
   }
 }
@@ -391,6 +401,13 @@ export async function POST(req: NextRequest) {
           // Só conta pro disjuntor a consulta que realmente bateu na API — "sem
           // credencial ativa" não consome saldo e não indica origem fora do ar.
           if (!result.apiCalled) continue;
+          if (
+            !result.success &&
+            result.errorCode !== undefined &&
+            ERROS_DA_CREDENCIAL.has(result.errorCode)
+          ) {
+            continue;
+          }
           if (result.success) {
             falhasSeguidas = 0;
           } else if (++falhasSeguidas >= MAX_FALHAS_CONSECUTIVAS) {
