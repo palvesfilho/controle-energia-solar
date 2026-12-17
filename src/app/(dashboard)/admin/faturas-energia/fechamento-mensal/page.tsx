@@ -154,6 +154,8 @@ export default function FechamentoMensalPage() {
           /** Preenchido quando o disjuntor cortou o lote (origem fora do ar). */
           aborted?: string | null;
           naoConsultadas?: number;
+          /** Parou por tempo: basta clicar de novo para continuar. */
+          parcial?: boolean;
         }
       | { type: "error"; message: string };
 
@@ -201,7 +203,7 @@ export default function FechamentoMensalPage() {
               collected.push(...evt.skippedAhead);
             }
             const skippedMsg = evt.skippedAhead?.length
-              ? ` (${evt.skippedAhead.length} aguardando próxima leitura)`
+              ? ` (${evt.skippedAhead.length} puladas)`
               : "";
             toast.loading(
               `Sincronizando 0/${totalKnown} UCs${skippedMsg}...`,
@@ -251,7 +253,7 @@ export default function FechamentoMensalPage() {
         finalSummary.syncedTotal > 0
           ? `${finalSummary.syncedTotal} fatura(s) atualizadas`
           : null,
-        skippedCount > 0 ? `${skippedCount} aguardando próxima leitura` : null,
+        skippedCount > 0 ? `${skippedCount} puladas (aguardando leitura ou já consultadas)` : null,
         finalSummary.errorCount > 0
           ? `${finalSummary.errorCount} com erro`
           : null,
@@ -274,6 +276,14 @@ export default function FechamentoMensalPage() {
           description: [aborted, descLines].filter(Boolean).join("\n\n"),
           duration: 20000,
         });
+      } else if (summary?.parcial) {
+        toast.warning(
+          `Parte concluída — faltam ${summary.naoConsultadas ?? 0} UCs. Clique em sincronizar de novo para continuar.`,
+          {
+            description: [summaryStr, descLines].filter(Boolean).join("\n\n"),
+            duration: 20000,
+          },
+        );
       } else if (finalSummary.errorCount === 0) {
         toast.success(
           summaryStr,

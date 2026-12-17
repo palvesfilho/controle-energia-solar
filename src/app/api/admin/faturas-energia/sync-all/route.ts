@@ -64,6 +64,16 @@ const MAX_FALHAS_CONSECUTIVAS = 5;
 // Mesmo critério de scripts/_sync-faltantes.ts.
 const ERROS_DA_CREDENCIAL = new Set([612, 620]);
 
+// A conexão do lote é cortada em ~14 min e o servidor para junto, sem resumo
+// (17/12/2026: 49 de 93 UCs). Paramos antes, por conta própria, e o operador
+// continua com outro clique. A folga cobre a última consulta (até 300 s).
+const LIMITE_LOTE_MS = 9 * 60 * 1000;
+
+// Quem já foi consultada há pouco (com sucesso ou erro) não é consultada de
+// novo: é o que faz o próximo clique continuar de onde o lote parou, sem pagar
+// outra vez. Salvar a credencial volta o status para PENDING e libera na hora.
+const HORAS_SEM_REPETIR = 12;
+
 async function persistPdf(
   alvo: SyncAlvo,
   ano: number,
@@ -296,8 +306,11 @@ export async function POST(req: NextRequest) {
       consumerUnit: { select: { id: true, codigoUc: true, nome: true } },
       plant: { select: { id: true, name: true, unidadeConsumidora: true } },
     },
+    // Nunca tentadas primeiro, depois as de tentativa mais antiga.
+    orderBy: { ultimaTentativaSync: { sort: "asc", nulls: "first" } },
   });
 
+  const consultadaDesde = new Date(Date.now() - HORAS_SEM_REPETIR * 60 * 60 * 1000);
   const hoje = new Date();
   hoje.setHours(0, 0, 0, 0);
 
@@ -360,6 +373,29 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    if (
+      (cred.statusSync === "ERROR" || cred.statusSync === "SUCCESS") &&
+      cred.ultimaTentativaSync &&
+      cred.ultimaTentativaSync >= consultadaDesde
+    ) {
+      skippedAhead.push({
+        tipo: alvo.tipo,
+        consumerUnitId: alvo.tipo === "UC" ? alvo.id : null,
+        plantId: alvo.tipo === "USINA" ? alvo.id : null,
+        codigoUc: alvo.codigoUc,
+        nome: alvo.nome,
+        success: false,
+        synced: 0,
+        error: null,
+        skipped: true,
+        skipReason:
+          cred.statusSync === "ERROR"
+            ? `Falhou há menos de ${HORAS_SEM_REPETIR}h: ${cred.erroSync ?? "erro desconhecido"}`
+            : `Já consultada há menos de ${HORAS_SEM_REPETIR}h`,
+      });
+      continue;
+    }
+
     elegiveis.push(alvo);
   }
 
@@ -380,12 +416,18 @@ export async function POST(req: NextRequest) {
       let index = 0;
       let falhasSeguidas = 0;
       let abortadoPor: string | null = null;
+      let parcial = false;
+      const inicio = Date.now();
 
       try {
         for (const alvo of elegiveis) {
           // Operador fechou a aba / cancelou: para de queimar saldo.
           if (req.signal.aborted) {
             abortadoPor = "Cancelado pelo operador";
+            break;
+          }
+          if (Date.now() - inicio >= LIMITE_LOTE_MS) {
+            parcial = true;
             break;
           }
           index++;
@@ -436,7 +478,8 @@ export async function POST(req: NextRequest) {
           skippedCount,
           syncedTotal,
           aborted: abortadoPor,
-          naoConsultadas: abortadoPor ? elegiveis.length - index : 0,
+          parcial,
+          naoConsultadas: elegiveis.length - index,
         });
       } catch (e) {
         send({
