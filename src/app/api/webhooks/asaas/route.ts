@@ -71,12 +71,20 @@ export async function POST(req: NextRequest) {
   try {
     payload = (await req.json()) as AsaasWebhookPayload;
   } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    console.warn("[asaas-webhook] corpo não é JSON válido — ignorado");
+    return NextResponse.json({ ok: true, ignored: "invalid json" });
   }
 
-  const { event, payment } = payload;
+  // O Asaas também manda eventos SEM `payment` (INVOICE_*, ACCOUNT_STATUS_*...).
+  // Responder 400 a eles conta como falha de entrega, e 15 falhas seguidas
+  // PAUSAM a fila inteira — inclusive os pagamentos (aconteceu em 02/12/2026).
+  // Por isso: reconhece com 200 e ignora. Erro real ao processar um pagamento
+  // continua saindo como 500, de propósito, para o Asaas reenviar o evento.
+  const event = payload?.event;
+  const payment = payload?.payment;
   if (!event || !payment?.id) {
-    return NextResponse.json({ error: "Missing event/payment" }, { status: 400 });
+    console.log(`[asaas-webhook] evento sem cobrança ignorado: ${event ?? "(sem nome)"}`);
+    return NextResponse.json({ ok: true, event: event ?? null, ignored: "sem payment" });
   }
 
   // === Acesso pago ao portal do cliente (externalReference "bs-acesso:<id>") ===
