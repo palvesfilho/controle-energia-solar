@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 
 import { Card, CardContent } from "@/components/ui/card";
+import { AvisoAsaas } from "@/components/painel-do-dia/aviso-asaas";
 import { BotaoPagarFatura } from "@/components/painel-do-dia/botao-pagar-fatura";
 import { cn } from "@/lib/utils";
 import { formatBRL } from "@/lib/formatters";
@@ -127,6 +128,8 @@ export default async function PainelDoDiaPage({ searchParams }: PainelDoDiaPageP
           Abrir a Agenda da Semana
         </Link>
       </div>
+
+      <AvisoAsaas />
 
       {/* Tarefas com data — as mesmas da Agenda da Semana */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">

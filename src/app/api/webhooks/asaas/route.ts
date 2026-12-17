@@ -2,11 +2,19 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { transitionPayablesFromBilling } from "@/lib/investor-payables";
 import {
-  computeParentStatusFromInstallments,
   parseInstallmentReference,
   parseInstallments,
   serializeInstallments,
 } from "@/lib/billing-installments";
+import {
+  aplicarNaParcela,
+  dataPagamento,
+  decidirCobranca,
+  resumirParcelas,
+  situacaoAsaas,
+  type EstadoAsaas,
+} from "@/lib/asaas-estado-cobranca";
+import { getPaymentItem } from "@/lib/asaas";
 import {
   ACESSO_REF_PREFIX,
   ativarAcessoPorCobranca,
@@ -48,15 +56,26 @@ interface AsaasWebhookPayload {
   };
 }
 
-const EVENT_TO_STATUS: Record<string, { billing: string; setPagoEm: boolean }> = {
-  PAYMENT_CONFIRMED: { billing: "PAGO", setPagoEm: true },
-  PAYMENT_RECEIVED: { billing: "PAGO", setPagoEm: true },
-  PAYMENT_RECEIVED_IN_CASH: { billing: "PAGO", setPagoEm: true },
-  PAYMENT_OVERDUE: { billing: "ATRASADO", setPagoEm: false },
-  PAYMENT_DELETED: { billing: "CANCELADO", setPagoEm: false },
-  PAYMENT_REFUNDED: { billing: "CANCELADO", setPagoEm: false },
-  PAYMENT_CHARGEBACK_REQUESTED: { billing: "CANCELADO", setPagoEm: false },
-};
+/**
+ * Estado ATUAL do boleto, lido no Asaas. O evento só diz QUAL boleto olhar: os
+ * avisos chegam fora de ordem, então o conteúdo deles pode estar velho. Se a
+ * consulta falhar, usa o próprio aviso — as travas de `decidirCobranca` (PAGO
+ * não volta para vencido) continuam valendo, e a conferência 2×/dia acerta.
+ */
+async function estadoAtual(
+  event: string,
+  payment: NonNullable<AsaasWebhookPayload["payment"]>,
+): Promise<EstadoAsaas> {
+  try {
+    return await getPaymentItem(payment.id);
+  } catch (e) {
+    console.warn(
+      `[asaas-webhook] ${payment.id}: estado atual não lido, usando o aviso (${event}):`,
+      e instanceof Error ? e.message : e,
+    );
+    return { ...payment, deleted: event === "PAYMENT_DELETED" };
+  }
+}
 
 export async function POST(req: NextRequest) {
   const expectedToken = process.env.ASAAS_WEBHOOK_TOKEN;
@@ -140,36 +159,23 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, event, acessoId: ativado.id, status: "ATIVO", conviteEnviado });
   }
 
-  // O externalReference traz "billingId" (cobrança única) ou "billingId#N" (parcela).
+  // 1º pelo boleto ATUAL da cobrança; só depois pelo externalReference, que
+  // traz "billingId" (única) ou "billingId#N" (parcela) e é IGUAL no boleto
+  // antigo e no reemitido.
   const refParsed = parseInstallmentReference(payment.externalReference);
-
-  let billing = refParsed
-    ? await prisma.consumerUnitBilling.findUnique({
-        where: { id: refParsed.billingId },
-      })
-    : null;
-
-  // Fallback: procura por asaasChargeId (única) ou dentro do JSON installments.
-  if (!billing) {
-    billing = await prisma.consumerUnitBilling.findFirst({
-      where: { asaasChargeId: payment.id },
+  let billing = await prisma.consumerUnitBilling.findFirst({
+    where: { asaasChargeId: payment.id },
+  });
+  if (!billing && refParsed) {
+    billing = await prisma.consumerUnitBilling.findUnique({
+      where: { id: refParsed.billingId },
     });
   }
   if (!billing) {
-    // Última tentativa: scan em installments JSON (raro — só se externalReference perdido).
-    const all = await prisma.consumerUnitBilling.findMany({
-      where: { installments: { not: null } },
-      select: { id: true, installments: true },
+    // Parcela cujo externalReference se perdeu.
+    billing = await prisma.consumerUnitBilling.findFirst({
+      where: { installments: { contains: payment.id } },
     });
-    for (const b of all) {
-      const items = parseInstallments(b.installments);
-      if (items?.some((it) => it.asaasChargeId === payment.id)) {
-        billing = await prisma.consumerUnitBilling.findUnique({
-          where: { id: b.id },
-        });
-        break;
-      }
-    }
   }
 
   if (!billing) {
@@ -178,99 +184,97 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, avulsa: true });
   }
 
-  const mapping = EVENT_TO_STATUS[event];
+  const atual = await estadoAtual(event, payment);
+  const pago = situacaoAsaas(atual) === "PAGO";
   const installments = parseInstallments(billing.installments);
 
   // === Caminho parcelado: atualiza a parcela específica e recalcula o pai ===
   if (installments && installments.length > 0) {
-    // Localiza a parcela: prioriza parcelaIndex do externalReference, com fallback por chargeId.
-    let idx = refParsed?.parcelaIndex ?? null;
-    if (idx == null || idx < 0 || idx >= installments.length) {
-      idx = installments.findIndex((it) => it.asaasChargeId === payment.id);
+    let idx = installments.findIndex((it) => it.asaasChargeId === payment.id);
+    if (idx < 0 && pago) {
+      // Boleto antigo da parcela, mas PAGO: o dinheiro entrou, conta para ela.
+      const ref = refParsed?.parcelaIndex ?? -1;
+      if (ref >= 0 && ref < installments.length) idx = ref;
     }
     if (idx < 0) {
       console.warn(
-        `[asaas-webhook] parcela não localizada para payment ${payment.id} no billing ${billing.id}`,
+        `[asaas-webhook] ${event}: ${payment.id} não é parcela atual do billing ${billing.id} — ignorado`,
       );
       return NextResponse.json({ ok: true, ignored: "installment not found" });
     }
 
-    const updatedInstallments = [...installments];
-    const target = { ...updatedInstallments[idx] };
-    target.asaasStatus = payment.status;
-    if (mapping?.setPagoEm) {
-      const dateStr = payment.paymentDate || payment.clientPaymentDate;
-      target.pagoEm = dateStr
-        ? new Date(dateStr).toISOString()
-        : new Date().toISOString();
-    } else if (mapping?.billing === "CANCELADO") {
-      target.pagoEm = null;
-    }
-    updatedInstallments[idx] = target;
-
-    // Status do pai derivado das parcelas. Cancelamento individual NÃO cancela o pai
-    // (operador pode ter cancelado só uma); cancelamento total exige rota DELETE.
-    const parentStatus = computeParentStatusFromInstallments(updatedInstallments);
-    const parentPagoEm =
-      parentStatus === "PAGO"
-        ? new Date(
-            updatedInstallments
-              .map((it) => (it.pagoEm ? new Date(it.pagoEm).getTime() : 0))
-              .reduce((a, b) => Math.max(a, b), 0),
-          )
-        : null;
-
+    const updated = [...installments];
+    updated[idx] = aplicarNaParcela(installments[idx], atual);
+    const pai = resumirParcelas(billing.status, updated);
     await prisma.consumerUnitBilling.update({
       where: { id: billing.id },
       data: {
-        installments: serializeInstallments(updatedInstallments),
-        status: parentStatus,
-        pagoEm: parentPagoEm,
+        installments: serializeInstallments(updated),
+        status: pai.status,
+        pagoEm: pai.pagoEm,
         asaasSyncedAt: new Date(),
       },
     });
-
     await transitionPayablesFromBilling(billing.id).catch((e) =>
-      console.error(
-        "[asaas-webhook] transitionPayablesFromBilling falhou:",
-        e,
-      ),
+      console.error("[asaas-webhook] transitionPayablesFromBilling falhou:", e),
     );
-
     return NextResponse.json({
       ok: true,
       event,
       billingId: billing.id,
       parcelaIndex: idx,
-      parentStatus,
+      parentStatus: pai.status,
     });
   }
 
-  // === Caminho cobrança única (legado/padrão) ===
-  const updates: Record<string, unknown> = {
-    asaasStatus: payment.status,
-    asaasSyncedAt: new Date(),
-  };
-  if (mapping) {
-    updates.status = mapping.billing;
-    if (mapping.setPagoEm) {
-      const dateStr = payment.paymentDate || payment.clientPaymentDate;
-      updates.pagoEm = dateStr ? new Date(dateStr) : new Date();
-    } else if (mapping.billing === "CANCELADO") {
-      updates.pagoEm = null;
+  // === Caminho cobrança única ===
+  const boletoAtual = billing.asaasChargeId === payment.id;
+  if (!boletoAtual && !pago) {
+    // Boleto ANTIGO (a cobrança foi reemitida) ou aviso que chegou antes de a
+    // emissão gravar o id. Apagar o antigo não pode cancelar a cobrança nova.
+    console.log(
+      `[asaas-webhook] ${event}: ${payment.id} não é o boleto atual (${billing.asaasChargeId ?? "nenhum"}) do billing ${billing.id} — ignorado`,
+    );
+    return NextResponse.json({
+      ok: true,
+      event,
+      billingId: billing.id,
+      ignored: "boleto não é o atual",
+    });
+  }
+
+  let data: Record<string, unknown>;
+  if (boletoAtual) {
+    const d = decidirCobranca(billing, atual, {
+      origem: "webhook",
+      restaurado: event === "PAYMENT_RESTORED",
+    });
+    if (d.divergencia) {
+      console.warn(`[asaas-webhook] billing ${billing.id} (${event}): ${d.divergencia}`);
     }
+    data = d.updates;
+  } else {
+    // O cliente pagou o boleto antigo: o dinheiro entrou, a cobrança está paga.
+    // O boleto novo segue aberto no Asaas — a conferência avisa no Painel.
+    console.warn(
+      `[asaas-webhook] billing ${billing.id} pago pelo boleto ANTIGO ${payment.id}; o atual ${billing.asaasChargeId ?? "(nenhum)"} pode seguir aberto`,
+    );
+    data =
+      billing.status === "PAGO"
+        ? {}
+        : { status: "PAGO", pagoEm: dataPagamento(atual) ?? new Date() };
   }
 
   await prisma.consumerUnitBilling.update({
     where: { id: billing.id },
-    data: updates,
+    data: { ...data, asaasSyncedAt: new Date() },
   });
 
   await transitionPayablesFromBilling(billing.id).catch((e) =>
     console.error("[asaas-webhook] transitionPayablesFromBilling falhou:", e),
   );
 
-  return NextResponse.json({ ok: true, event, billingId: billing.id });
+  return NextResponse.json({ ok: true, event, billingId: billing.id, mudou: Object.keys(data) });
 }
 
 export async function GET() {

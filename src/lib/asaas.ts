@@ -267,6 +267,19 @@ export async function listPayments(
   return out;
 }
 
+/** Configuração de um webhook da conta (só leitura). */
+export interface AsaasWebhookConfig {
+  url: string;
+  enabled: boolean;
+  /** true = o Asaas pausou a fila depois de falhas seguidas de entrega. */
+  interrupted: boolean;
+}
+
+export async function listWebhooks(): Promise<AsaasWebhookConfig[]> {
+  const r = await asaasFetch<{ data: AsaasWebhookConfig[] }>("/webhooks", { method: "GET" });
+  return r.data ?? [];
+}
+
 export async function getCustomer(id: string): Promise<AsaasCustomer> {
   return asaasFetch<AsaasCustomer>(`/customers/${id}`, { method: "GET" });
 }

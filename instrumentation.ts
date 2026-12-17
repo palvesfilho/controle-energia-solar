@@ -34,6 +34,11 @@ export async function register() {
   const { registrarCobrancasAvulsasScheduler } = await import("@/lib/cobrancas-avulsas-scheduler");
   registrarCobrancasAvulsasScheduler();
 
+  // Conferência das cobranças de fatura com o Asaas + fila do webhook, 8h e 18h
+  // BRT. Guardas próprias; também antes do `return` do alert-scheduler.
+  const { registrarAsaasConferenciaScheduler } = await import("@/lib/asaas-conferencia-scheduler");
+  registrarAsaasConferenciaScheduler();
+
   if (process.env.DISABLE_ALERT_SCHEDULER === "1") return;
 
   const g = globalThis as GlobalWithFlag;
