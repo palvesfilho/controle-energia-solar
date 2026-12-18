@@ -2,7 +2,6 @@ import Link from "next/link";
 import { ChevronLeft, ChevronRight, RefreshCw } from "lucide-react";
 
 import { calcularFluxoCaixa } from "@/lib/fluxo-caixa";
-import { contaAsaasDoMes, type ContaAsaasMes } from "@/lib/fluxo-caixa-conta";
 import { todayInBrasil } from "@/lib/date-only";
 import { FluxoCaixaView } from "@/components/fluxo-caixa/fluxo-caixa-view";
 
@@ -54,19 +53,6 @@ export async function FluxoCaixaPagina({
   }
 
   const fluxo = await calcularFluxoCaixa(ano, mes, { forcarAsaas: atualizar });
-  // Saldo de verdade da conta Asaas. Falhou → a tela segue sem ele (avisa).
-  let conta: ContaAsaasMes | null = null;
-  let contaErro: string | null = null;
-  if ((process.env.ASAAS_ENV || "sandbox").toLowerCase() === "production") {
-    try {
-      conta = await contaAsaasDoMes(ano, mes, fluxo, atualizar);
-    } catch (e) {
-      console.error("[fluxo-caixa] extrato/saldo do Asaas indisponível:", e);
-      contaErro = e instanceof Error ? e.message : String(e);
-    }
-  } else {
-    contaErro = "ASAAS_ENV não é production";
-  }
   const ant = deslocar(ano, mes, -1);
   const prox = deslocar(ano, mes, 1);
   const ehMesAtual = ano === hoje.getUTCFullYear() && mes === hoje.getUTCMonth() + 1;
@@ -77,7 +63,7 @@ export async function FluxoCaixaPagina({
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Fluxo de Caixa</h1>
           <p className="text-sm text-muted-foreground">
-            Entradas dos boletos emitidos e pagos · saídas pagas e projetadas · dia a dia
+            Só a conta da Associação no Asaas · o que entrou e saiu (extrato) e o que ainda vence · dia a dia
           </p>
           <p className="text-xs text-muted-foreground">
             {fluxo.fonteEntradas === "ASAAS"
@@ -119,7 +105,7 @@ export async function FluxoCaixaPagina({
         </div>
       </div>
 
-      <FluxoCaixaView fluxo={fluxo} conta={conta} contaErro={contaErro} />
+      <FluxoCaixaView fluxo={fluxo} />
     </div>
   );
 }

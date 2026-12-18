@@ -282,6 +282,8 @@ export interface AsaasFinancialTransaction {
   type: string;
   date: string; // YYYY-MM-DD
   description: string | null;
+  /** Cobrança que gerou o movimento (crédito de boleto/Pix, taxa da cobrança). */
+  paymentId?: string | null;
 }
 
 /**

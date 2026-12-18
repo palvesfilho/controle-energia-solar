@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { parseInstallments } from "@/lib/billing-installments";
 import { getCustomer, listPayments, type AsaasPaymentListItem } from "@/lib/asaas";
+import { extratoDesde, grupoDaSaida, prepararInvestidores, saldoAntesDe } from "@/lib/fluxo-caixa-conta";
 import {
   dateOnlyKey,
   dateOnlyUTC,
@@ -16,17 +17,22 @@ import {
 /**
  * Fluxo de Caixa da Associação — dia a dia de um mês.
  *
- * ENTRADAS — lidas da API do ASAAS (todas as cobranças, inclusive as criadas
- * direto no painel, marcadas `foraDoSistema`); cache de 5 min por mês:
- *  - RECEBIDO  → RECEIVED/CONFIRMED/RECEIVED_IN_CASH, no paymentDate.
- *                + baixa MANUAL no sistema (Pix direto, dinheiro…) que não
- *                passou pelo Asaas.
- *  - A_RECEBER → PENDING com vencimento ≥ hoje (no dia do vencimento).
- *  - VENCIDO   → OVERDUE / vencimento < hoje (no dia do vencimento).
- *  Se o Asaas não responder (ou ASAAS_ENV ≠ production), cai no banco
- *  (`entradasDoBanco`, só boletos emitidos pelo sistema) e avisa na tela.
+ * ESCOPO (decisão do Paulo, 17/12/2026): SÓ a conta da Associação no Asaas.
+ * Outros bancos (C6, Pix direto, dinheiro) ficam de fora.
  *
- * SAÍDAS:
+ * REALIZADO — extrato da conta Asaas (ver `ladoAsaas`): o que entrou e saiu
+ * de verdade, no dia do movimento, incluindo taxas. A linha de saldo parte do
+ * saldo REAL da conta no 1º dia do mês, então bate com o Asaas.
+ *
+ * EM ABERTO / PREVISTO:
+ *  - A_RECEBER → cobrança PENDING com vencimento ≥ hoje (no vencimento), ou
+ *                cartão CONFIRMED ainda não creditado.
+ *  - VENCIDO   → OVERDUE / vencimento < hoje. NÃO entra na linha de saldo:
+ *                não tem data para cair.
+ *  Se o Asaas não responder (ou ASAAS_ENV ≠ production), cai no banco
+ *  (`entradasDoBanco` + pagamentos marcados no Gestor), começa do zero e avisa.
+ *
+ * SAÍDAS PREVISTAS (do Gestor; com o Asaas, o "pago" vem do extrato):
  *  - Conta de energia que a GESTORA paga (mesmo filtro da Agenda: fatura de
  *    usina com pagadorFaturaEnergia=GESTORA, ou UC origem PADRAO com
  *    pagadorFaturaEnergia=GESTORA).
@@ -52,7 +58,15 @@ import {
  * acumulado nem nos totais de entradas — tem linha própria (saldoProjetado).
  */
 export type FluxoTipo = "RECEBIDO" | "A_RECEBER" | "VENCIDO" | "PAGO" | "A_PAGAR" | "A_EMITIR";
-export type FluxoCategoria = "BOLETO" | "CONTA_ENERGIA" | "INVESTIDOR";
+export type FluxoCategoria = "BOLETO" | "CONTA_ENERGIA" | "INVESTIDOR" | "TAXA" | "OUTRO";
+
+/** Conta da Associação no Asaas (só quando as entradas vêm do Asaas). */
+export interface FluxoConta {
+  saldoAgora: number;
+  /** null = mês que ainda não começou. */
+  saldoInicioMes: number | null;
+  consultadoEm: string;
+}
 
 export interface FluxoItem {
   data: string; // YYYY-MM-DD
@@ -73,7 +87,7 @@ export interface FluxoDia {
   pago: number;
   aPagar: number;
   aEmitir: number;
-  saldoDia: number; // entradas (todas) − saídas (todas), SEM o a emitir
+  saldoDia: number; // recebido + a receber − pago − a pagar (SEM vencido e SEM a emitir)
   saldoAcumulado: number;
   /** saldoAcumulado + cobranças ainda não emitidas, acumuladas até o dia. */
   saldoProjetado: number;
@@ -94,10 +108,14 @@ export interface FluxoCaixa {
     aEmitir: number;
     entradas: number;
     saidas: number;
+    /** Saldo da conta no 1º dia (0 quando não há extrato). */
+    saldoInicial: number;
+    /** Saldo no fim do mês: inicial + recebido + a receber − pago − a pagar. */
     saldo: number;
     /** saldo + a emitir. */
     saldoProjetado: number;
   };
+  conta: FluxoConta | null;
   avisos: string[];
   /**
    * Saídas do mês com data JÁ PASSADA e sem pagamento registrado no sistema
@@ -134,7 +152,6 @@ function nomeBoleto(b: {
 // ENTRADAS pelo Asaas
 // ============================================================
 
-const ASAAS_RECEBIDO = new Set(["RECEIVED", "CONFIRMED", "RECEIVED_IN_CASH", "DUNNING_RECEIVED"]);
 const ASAAS_ABERTO = new Set(["PENDING", "OVERDUE", "AWAITING_RISK_ANALYSIS", "DUNNING_REQUESTED"]);
 const FORMA_MANUAL = ["PIX_DIRETO", "DINHEIRO", "TRANSFERENCIA", "OUTRO"];
 const CACHE_ASAAS_MS = 5 * 60_000;
@@ -186,7 +203,17 @@ async function nomesDosClientes(ids: string[]): Promise<void> {
   }
 }
 
-async function entradasDoAsaas(
+/**
+ * Lado ASAAS do Fluxo: SÓ a conta da Associação (decisão do Paulo, 17/12/2026).
+ *  - REALIZADO (entrou/saiu) → extrato da conta (/financialTransactions), no
+ *    dia do movimento. Crédito com `paymentId` vira o boleto (nome da UC);
+ *    saída vira conta de energia / repasse / taxa / outra (`grupoDaSaida`).
+ *  - EM ABERTO → cobranças PENDING/OVERDUE (A_RECEBER/VENCIDO, no vencimento)
+ *    e cartão CONFIRMED ainda não creditado (A_RECEBER, hoje ou no vencimento).
+ *  - Baixa MANUAL no Gestor (Pix direto, dinheiro) NÃO entra: o dinheiro não
+ *    passou pela conta. Vira aviso.
+ */
+async function ladoAsaas(
   ano: number,
   mes: number,
   hojeKey: string,
@@ -194,12 +221,18 @@ async function entradasDoAsaas(
   iniInst: Date,
   fimInst: Date,
   forcar: boolean,
-): Promise<{ itens: FluxoItem[]; consultadoEm: string; foraDoSistema: number }> {
-  const { dados, em } = await cobrancasAsaasDoMes(ano, mes, forcar);
-  const ids = dados.map((p) => p.id);
+  avisos: string[],
+): Promise<{ itens: FluxoItem[]; consultadoEm: string; foraDoSistema: number; conta: FluxoConta }> {
+  const iniKey = dateOnlyKey(dateOnlyUTC(ano, mes, 1));
+  const [{ dados, em }, ext] = await Promise.all([
+    cobrancasAsaasDoMes(ano, mes, forcar),
+    extratoDesde(iniKey, hojeKey, forcar),
+  ]);
+  const doMes = ext.tx.filter((t) => noMes(t.date));
+  const ids = [...new Set([...dados.map((p) => p.id), ...doMes.map((t) => t.paymentId).filter((x): x is string => !!x)])];
 
   // Vínculo com o sistema: cobrança única (asaasChargeId) ou parcela.
-  const [unicas, parceladas] = await Promise.all([
+  const [unicas, parceladas, investidores] = await Promise.all([
     prisma.consumerUnitBilling.findMany({
       where: { asaasChargeId: { in: ids } },
       select: { id: true, ano: true, mes: true, asaasChargeId: true, consumerUnit: { select: { nome: true, codigoUc: true } } },
@@ -208,6 +241,7 @@ async function entradasDoAsaas(
       where: { installments: { not: null } },
       select: { id: true, ano: true, mes: true, installments: true, consumerUnit: { select: { nome: true, codigoUc: true } } },
     }),
+    prisma.investor.findMany({ select: { user: { select: { name: true } } } }),
   ]);
   const vinculo = new Map<string, { desc: string; href: string }>();
   for (const b of unicas) {
@@ -226,57 +260,105 @@ async function entradasDoAsaas(
   }
 
   await nomesDosClientes(dados.filter((p) => !vinculo.has(p.id)).map((p) => p.customer));
+  const cobrancaPorId = new Map(dados.map((p) => [p.id, p]));
+  const descCobranca = (id: string, reserva: string) => {
+    const v = vinculo.get(id);
+    if (v) return { desc: v.desc, href: v.href as string | null, fora: false };
+    const p = cobrancaPorId.get(id);
+    const desc = p ? [nomesClientesAsaas.get(p.customer), p.description?.trim()].filter(Boolean).join(" · ").slice(0, 140) : "";
+    return { desc: desc || reserva, href: p?.invoiceUrl ?? null, fora: true };
+  };
 
   const itens: FluxoItem[] = [];
-  const recebidosNoAsaas = new Set<string>();
   let foraDoSistema = 0;
+
+  // ─── EM ABERTO (cobranças) ────────────────────────────────────────────
   for (const p of dados) {
-    const v = vinculo.get(p.id);
-    const desc = v
-      ? v.desc
-      : [nomesClientesAsaas.get(p.customer), p.description?.trim()].filter(Boolean).join(" · ").slice(0, 140) || p.id;
-    const base = {
-      categoria: "BOLETO" as const,
-      descricao: desc,
-      valor: p.value,
-      href: v?.href ?? p.invoiceUrl ?? null,
-      foraDoSistema: !v,
-    };
-    if (ASAAS_RECEBIDO.has(p.status)) {
-      recebidosNoAsaas.add(p.id);
-      const dia = p.paymentDate ?? p.clientPaymentDate ?? p.confirmedDate ?? null;
-      if (!dia || !noMes(dia.slice(0, 10))) continue;
-      itens.push({ ...base, data: dia.slice(0, 10), tipo: "RECEBIDO" });
-      if (!v) foraDoSistema++;
+    let key: string;
+    let tipo: FluxoTipo;
+    if (p.status === "CONFIRMED") {
+      // Cartão aprovado, dinheiro ainda não caiu na conta.
+      key = p.dueDate.slice(0, 10) > hojeKey ? p.dueDate.slice(0, 10) : hojeKey;
+      tipo = "A_RECEBER";
+    } else if (ASAAS_ABERTO.has(p.status)) {
+      key = p.dueDate.slice(0, 10);
+      tipo = key < hojeKey ? "VENCIDO" : "A_RECEBER";
+    } else continue; // recebida (vem do extrato), estornada, cancelada…
+    if (!noMes(key)) continue;
+    const d = descCobranca(p.id, p.id);
+    itens.push({ data: key, tipo, categoria: "BOLETO", descricao: d.desc, valor: p.value, href: d.href, foraDoSistema: d.fora });
+    if (d.fora) foraDoSistema++;
+  }
+
+  // ─── REALIZADO (extrato) ──────────────────────────────────────────────
+  const nomesInv = prepararInvestidores(investidores.map((i) => i.user?.name ?? ""));
+  const taxasDia = new Map<string, { valor: number; n: number }>();
+  for (const t of doMes) {
+    if (t.value > 0) {
+      const d = t.paymentId ? descCobranca(t.paymentId, t.description ?? "Crédito") : null;
+      itens.push({
+        data: t.date,
+        tipo: "RECEBIDO",
+        categoria: d ? "BOLETO" : "OUTRO",
+        descricao: d?.desc ?? t.description ?? "Crédito na conta",
+        valor: t.value,
+        href: d?.href ?? null,
+        foraDoSistema: d?.fora,
+      });
+      if (d?.fora) foraDoSistema++;
       continue;
     }
-    if (!ASAAS_ABERTO.has(p.status)) continue; // estornada, cancelada etc.
-    const key = p.dueDate.slice(0, 10);
-    if (!noMes(key)) continue;
-    itens.push({ ...base, data: key, tipo: key < hojeKey ? "VENCIDO" : "A_RECEBER" });
-    if (!v) foraDoSistema++;
-  }
-
-  // Baixa MANUAL no sistema (Pix direto, dinheiro…) que não passou pelo Asaas.
-  const manuais = await prisma.consumerUnitBilling.findMany({
-    where: { pagoEm: { gte: iniInst, lte: fimInst }, installments: null, formaPagamento: { in: FORMA_MANUAL } },
-    select: { ano: true, mes: true, valorCobranca: true, pagoEm: true, asaasChargeId: true, consumerUnit: { select: { nome: true, codigoUc: true } } },
-  });
-  for (const b of manuais) {
-    if (b.asaasChargeId && recebidosNoAsaas.has(b.asaasChargeId)) continue;
-    const key = dateOnlyKey(dayInBrasil(b.pagoEm!));
-    if (!noMes(key) || !(b.valorCobranca && b.valorCobranca > 0)) continue;
+    if (t.value === 0) continue;
+    const g = grupoDaSaida(t, nomesInv);
+    if (g.grupo === "TAXA") {
+      const cur = taxasDia.get(t.date) ?? { valor: 0, n: 0 };
+      cur.valor += -t.value;
+      cur.n += 1;
+      taxasDia.set(t.date, cur);
+      continue;
+    }
+    const desc =
+      g.grupo === "CONTA_ENERGIA"
+        ? `Conta de energia · ${t.description ?? "pagamento"}`
+        : g.grupo === "INVESTIDOR"
+          ? `Repasse · ${g.investidor} · ${t.description ?? ""}`
+          : (t.description ?? t.type);
     itens.push({
-      data: key,
-      tipo: "RECEBIDO",
-      categoria: "BOLETO",
-      descricao: `${nomeBoleto(b)} · baixa manual no sistema`,
-      valor: b.valorCobranca,
-      href: `/admin/faturamento/unidades-consumidoras?ano=${b.ano}&mes=${b.mes}`,
+      data: t.date,
+      tipo: "PAGO",
+      categoria: g.grupo,
+      descricao: desc.slice(0, 160),
+      valor: -t.value,
+      href: g.grupo === "CONTA_ENERGIA" ? "/admin/faturas-energia" : g.grupo === "INVESTIDOR" ? "/admin/faturamento/fechamentos-investidor" : null,
     });
   }
+  for (const [data, tx] of taxasDia) {
+    itens.push({ data, tipo: "PAGO", categoria: "TAXA", descricao: `Taxas do Asaas (${tx.n})`, valor: tx.valor, href: null });
+  }
 
-  return { itens, consultadoEm: new Date(em).toISOString(), foraDoSistema };
+  // Baixa manual no Gestor: dinheiro que NÃO passou pela conta Asaas.
+  const manuais = await prisma.consumerUnitBilling.findMany({
+    where: { pagoEm: { gte: iniInst, lte: fimInst }, installments: null, formaPagamento: { in: FORMA_MANUAL } },
+    select: { valorCobranca: true, pagoEm: true },
+  });
+  const manuaisMes = manuais.filter((b) => noMes(dateOnlyKey(dayInBrasil(b.pagoEm!))) && (b.valorCobranca ?? 0) > 0);
+  if (manuaisMes.length > 0) {
+    avisos.push(
+      `${manuaisMes.length} cobrança(s) com baixa manual no Gestor neste mês (Pix direto, dinheiro…: ${brl(manuaisMes.reduce((a, b) => a + (b.valorCobranca ?? 0), 0))}) — não passaram pela conta Asaas, ficam fora.`,
+    );
+  }
+
+  const mesFuturo = iniKey > hojeKey;
+  return {
+    itens,
+    consultadoEm: new Date(Math.min(em, ext.em)).toISOString(),
+    foraDoSistema,
+    conta: {
+      saldoAgora: round2(ext.saldoAgora),
+      saldoInicioMes: mesFuturo ? null : saldoAntesDe(ext, iniKey),
+      consultadoEm: new Date(ext.em).toISOString(),
+    },
+  };
 }
 
 // ============================================================
@@ -393,19 +475,23 @@ export async function calcularFluxoCaixa(
   let fonteEntradas: "ASAAS" | "BANCO" = "BANCO";
   let asaasConsultadoEm: string | null = null;
   let foraDoSistema = 0;
+  let conta: FluxoConta | null = null;
   try {
     if ((process.env.ASAAS_ENV || "sandbox").toLowerCase() !== "production") {
       throw new Error("ASAAS_ENV não é production");
     }
-    const r = await entradasDoAsaas(ano, mes, hojeKey, noMes, iniInst, fimInst, !!opts.forcarAsaas);
+    const avisosAsaas: string[] = [];
+    const r = await ladoAsaas(ano, mes, hojeKey, noMes, iniInst, fimInst, !!opts.forcarAsaas, avisosAsaas);
     itens.push(...r.itens);
+    avisos.push(...avisosAsaas);
+    conta = r.conta;
     asaasConsultadoEm = r.consultadoEm;
     fonteEntradas = "ASAAS";
     foraDoSistema = r.foraDoSistema;
   } catch (e) {
     console.error("[fluxo-caixa] Asaas indisponível, usando o banco:", e);
     avisos.push(
-      `Não foi possível consultar o Asaas (${e instanceof Error ? e.message : String(e)}) — entradas vindas do banco do sistema, SEM as cobranças criadas direto no painel do Asaas.`,
+      `Não foi possível consultar o Asaas (${e instanceof Error ? e.message : String(e)}) — entradas vindas do banco do sistema, SEM as cobranças criadas direto no painel do Asaas; saídas pelo que foi marcado como pago no Gestor; saldo começa do zero.`,
     );
     itens.push(...(await entradasDoBanco(iniInst, fimInst, hojeKey, noMes, avisos)));
   }
@@ -447,7 +533,8 @@ export async function calcularFluxoCaixa(
     const desc = `Conta de energia · ${quem} · ${String(c.mesReferencia).padStart(2, "0")}/${c.anoReferencia}`;
     if (c.pagoEm) {
       const key = dateOnlyKey(dayInBrasil(c.pagoEm));
-      if (noMes(key)) itens.push({ data: key, tipo: "PAGO", categoria: "CONTA_ENERGIA", descricao: desc, valor, href: "/admin/faturas-energia" });
+      // Com o Asaas, o pago vem do EXTRATO (pode ter saído de outro banco).
+      if (noMes(key) && !conta) itens.push({ data: key, tipo: "PAGO", categoria: "CONTA_ENERGIA", descricao: desc, valor, href: "/admin/faturas-energia" });
       continue;
     }
     const venc = toDateOnly(c.vencimento);
@@ -488,7 +575,7 @@ export async function calcularFluxoCaixa(
     atual.valor += p.valorRealPago ?? p.valorLiquido;
     pagosAgrup.set(k, atual);
   }
-  itens.push(...pagosAgrup.values());
+  if (!conta) itens.push(...pagosAgrup.values()); // com o Asaas, o pago vem do extrato
 
   // Projeção: data de pagamento deste mês, se ainda não passou.
   const usinas = await prisma.plant.findMany({
@@ -560,7 +647,12 @@ export async function calcularFluxoCaixa(
 
   // ─── Agregação por dia ────────────────────────────────────────────────
   const dias: FluxoDia[] = [];
-  let acumulado = 0;
+  // Mês futuro: sem extrato ainda — parte do saldo de AGORA (aproximado).
+  const saldoInicial = conta ? (conta.saldoInicioMes ?? conta.saldoAgora) : 0;
+  if (conta && conta.saldoInicioMes == null) {
+    avisos.push("Mês que ainda não começou: o saldo parte do saldo de HOJE da conta, sem o que entra/sai até o dia 1º.");
+  }
+  let acumulado = saldoInicial;
   let acumEmitir = 0;
   for (let d = 1; d <= diasNoMes(ano, mes); d++) {
     const key = dateOnlyKey(dateOnlyUTC(ano, mes, d));
@@ -572,7 +664,8 @@ export async function calcularFluxoCaixa(
     const pago = soma("PAGO");
     const aPagar = soma("A_PAGAR");
     const aEmitir = soma("A_EMITIR");
-    const saldoDia = round2(recebido + aReceber + vencido - pago - aPagar);
+    // Vencido em aberto fica FORA do saldo: não tem data para cair na conta.
+    const saldoDia = round2(recebido + aReceber - pago - aPagar);
     acumulado = round2(acumulado + saldoDia);
     acumEmitir = round2(acumEmitir + aEmitir);
     dias.push({
@@ -604,7 +697,13 @@ export async function calcularFluxoCaixa(
     foraDoSistema,
     dias,
     itens,
-    totais: { recebido, aReceber, vencido, pago, aPagar, entradas, saidas, saldo: round2(entradas - saidas), aEmitir, saldoProjetado: round2(entradas - saidas + aEmitir) },
+    totais: {
+      recebido, aReceber, vencido, pago, aPagar, entradas, saidas, aEmitir,
+      saldoInicial: round2(saldoInicial),
+      saldo: acumulado,
+      saldoProjetado: round2(acumulado + aEmitir),
+    },
+    conta,
     avisos,
     saidasSemRegistro: {
       contasEnergia: round2(contasVencidasSemPgtoValor),
