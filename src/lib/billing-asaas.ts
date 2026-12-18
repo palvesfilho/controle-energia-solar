@@ -1,3 +1,8 @@
+import {
+  SKIP_COBRANCA_BLOQUEADA,
+  bloqueioDaCobranca,
+  mensagemBloqueio,
+} from "@/lib/cobranca-bloqueio";
 import { SKIP_VALOR_DESATUALIZADO, travaValorDesatualizado } from "@/lib/cobranca-recalculo";
 import { prisma } from "@/lib/prisma";
 import {
@@ -176,6 +181,20 @@ export async function emitBillingToAsaas(
       skipped: SKIP_SEM_COMPENSACAO,
       error: MENSAGEM_SEM_COMPENSACAO,
     };
+  }
+
+  // 🔒 BLOQUEIO MANUAL — o operador bloqueou esta cobrança (ou a UC inteira)
+  // com motivo na lista do mês. Ver lib/cobranca-bloqueio.ts.
+  {
+    const bloqueio = await bloqueioDaCobranca(billingId);
+    if (bloqueio) {
+      return {
+        billingId,
+        ok: false,
+        skipped: SKIP_COBRANCA_BLOQUEADA,
+        error: mensagemBloqueio(bloqueio),
+      };
+    }
   }
 
   // 🔒 DUPLA CONFERÊNCIA — a fatura da distribuidora tem divergência entre a

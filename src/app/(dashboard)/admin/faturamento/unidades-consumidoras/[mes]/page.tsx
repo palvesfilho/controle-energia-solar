@@ -5,7 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { FileText, FileBarChart2, Filter, Search, Send, Receipt, X, XCircle, CheckCircle2, Plug, Hourglass, Mail, MessageCircle, UserX, RefreshCw, ShieldAlert, Download, Eye } from "lucide-react";
+import { FileText, FileBarChart2, Filter, Search, Send, Receipt, X, XCircle, CheckCircle2, Plug, Hourglass, Mail, MessageCircle, UserX, RefreshCw, ShieldAlert, Download, Eye, Lock, LockOpen } from "lucide-react";
 import { toast } from "sonner";
 import { formatMonthYear, formatBRL } from "@/lib/formatters";
 import {
@@ -19,6 +19,12 @@ import { useFiltroTabela, type Faceta } from "@/lib/filtro-tabela";
 import { ExportarTabela } from "@/components/ui/exportar-tabela";
 import { FiltroColuna } from "@/components/ui/filtro-coluna";
 import { AvisoPrimeirasCompensacoes } from "@/components/consumer-units/aviso-primeiras-compensacoes";
+import {
+  BloquearCobrancaDialog,
+  VerBloqueioDialog,
+  type AlvoBloqueio,
+  type BloqueioRow,
+} from "@/components/billing/bloqueio-cobranca-dialog";
 
 /**
  * Onde preencher o contato da cobrança. Email/telefone moram no cadastro do
@@ -86,6 +92,11 @@ interface Row {
    * aqui a tela desabilita o botão em vez de deixar clicar e falhar.
    */
   emImplantacao: boolean;
+  /**
+   * 🔒 Bloqueio MANUAL da cobrança (lib/cobranca-bloqueio.ts) — operador
+   * travou com motivo. null = liberada. O servidor recusa validar e emitir.
+   */
+  bloqueio: BloqueioRow | null;
   /**
    * 🔒 Dupla conferência da fatura da distribuidora (Infosimples × PDF) —
    * lib/fatura-conferencia.ts. `trava` = DIVERGENTE ou ERRO_PDF: o servidor
@@ -183,11 +194,20 @@ const ACAO_FATURA_DISPONIVEL = "Fatura disponível — emitir demonstrativo";
 const ACAO_REALIZAR = "Demonstrativo gerado — realizar cobrança";
 const ACAO_EMITIDA = "Cobrança emitida";
 const ACAO_TRAVADA = "Travada (implantação, conferência ou contato)";
-const ORDEM_ACAO = [ACAO_AGUARDANDO, ACAO_FATURA_DISPONIVEL, ACAO_REALIZAR, ACAO_EMITIDA, ACAO_TRAVADA];
+const ACAO_BLOQUEADA = "Bloqueada manualmente";
+const ORDEM_ACAO = [ACAO_AGUARDANDO, ACAO_FATURA_DISPONIVEL, ACAO_REALIZAR, ACAO_EMITIDA, ACAO_TRAVADA, ACAO_BLOQUEADA];
+
+/** Bloqueio manual que vale nesta linha (cobrança emitida e viva fica de fora). */
+function bloqueioAtivo(r: Row): BloqueioRow | null {
+  if (!r.bloqueio) return null;
+  if (r.billing?.asaasChargeId && r.status !== "CANCELADO") return null;
+  return r.bloqueio;
+}
 
 function situacaoAcao(r: Row): string {
   const semEmissao = !r.billing?.asaasChargeId;
   const podeTentar = r.billing != null || r.faturaDistribuidoraDisponivel;
+  if (bloqueioAtivo(r)) return ACAO_BLOQUEADA;
   if (semEmissao && podeTentar && (r.emImplantacao || r.contato.bloqueia)) return ACAO_TRAVADA;
   if (semEmissao && r.conferencia?.trava) return ACAO_TRAVADA;
   if (r.billing) return r.billing.asaasChargeId ? ACAO_EMITIDA : ACAO_REALIZAR;
@@ -315,6 +335,7 @@ function podeCobrarEmLote(r: Row): boolean {
   if (!b || b.asaasChargeId) return false;
   if (r.status === "PAGO" || r.status === "CANCELADO") return false;
   if (r.emImplantacao || r.contato.bloqueia || r.conferencia?.trava) return false;
+  if (bloqueioAtivo(r)) return false;
   if (!b.demonstrativoValidadoEm) return false;
   return (b.valorCobranca ?? 0) > 0;
 }
@@ -428,6 +449,9 @@ export default function FaturamentoUCMesPage() {
   const [cobrancaSaving, setCobrancaSaving] = useState<"save" | "send" | null>(null);
   const [cancelingId, setCancelingId] = useState<string | null>(null);
   const [previewModal, setPreviewModal] = useState<{ billingId: string; codigoUc: string; nome: string } | null>(null);
+  // 🔒 Bloqueio manual: janela de bloquear e janela de ver motivo/desbloquear.
+  const [bloquearAlvo, setBloquearAlvo] = useState<AlvoBloqueio | null>(null);
+  const [verBloqueio, setVerBloqueio] = useState<{ alvo: AlvoBloqueio; bloqueio: BloqueioRow } | null>(null);
   // Prévia da FATURA DE ENERGIA (PDF da distribuidora) — o olho da coluna Cobrança.
   const [faturaPreview, setFaturaPreview] = useState<{ pdfUrl: string; codigoUc: string; nome: string } | null>(null);
   const [validatingId, setValidatingId] = useState<string | null>(null);
@@ -726,6 +750,20 @@ export default function FaturamentoUCMesPage() {
     }
   };
 
+  const handleDesbloquear = async (billingId: string) => {
+    const res = await fetch(`/api/admin/faturamento/unidades-consumidoras/${billingId}/bloqueio`, {
+      method: "DELETE",
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast.error("Não foi possível desbloquear", { description: d.error });
+      return;
+    }
+    toast.success("Cobrança desbloqueada");
+    setVerBloqueio(null);
+    await refreshRows();
+  };
+
   const handleToggleValidacao = async (billingId: string, jaValidado: boolean) => {
     setValidatingId(billingId);
     try {
@@ -868,6 +906,7 @@ export default function FaturamentoUCMesPage() {
   }
 
   const filtered = filtro.filtrados;
+  const qtdBloqueadas = rows.filter((r) => bloqueioAtivo(r)).length;
 
   // Lote: elegíveis na lista VISÍVEL (o "marcar todas" respeita o filtro) e
   // marcadas que AINDA são elegíveis — se uma linha travou ou foi emitida
@@ -932,6 +971,12 @@ export default function FaturamentoUCMesPage() {
             Selecione uma unidade consumidora para gerar/abrir a cobrança do mês
           </p>
         </div>
+        {qtdBloqueadas > 0 && (
+          <span className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-red-100 px-3 py-1 text-xs font-semibold text-red-800 dark:bg-red-950/50 dark:text-red-200">
+            <Lock className="h-3.5 w-3.5" />
+            {qtdBloqueadas} cobrança{qtdBloqueadas > 1 ? "s" : ""} bloqueada{qtdBloqueadas > 1 ? "s" : ""}
+          </span>
+        )}
       </div>
 
       {/* UCs que estrearam o desconto na fatura e ainda não foram liberadas pra
@@ -1441,9 +1486,36 @@ export default function FaturamentoUCMesPage() {
                     // de fora (o aviso no painel de cima continua aparecendo).
                     const travadoPorConferencia =
                       !!r.conferencia?.trava && !r.billing?.asaasChargeId;
+                    // 🔒 Bloqueio manual (lib/cobranca-bloqueio.ts) — vence as
+                    // outras travas: é decisão de gente, com motivo escrito.
+                    const bloqueio = bloqueioAtivo(r);
+                    const alvoBloqueio: AlvoBloqueio | null = r.billing
+                      ? {
+                          billingId: r.billing.id,
+                          codigoUc: r.consumerUnit.codigoUc,
+                          nome: r.consumerUnit.nome,
+                          competencia: `${String(parsed!.mesNum).padStart(2, "0")}/${parsed!.ano}`,
+                          valor: r.billing.valorCobranca ?? null,
+                        }
+                      : null;
+                    // "Bloquear" ao lado do "Visualizar" — só antes de emitir
+                    // (emitida e viva, o caminho é cancelar).
+                    const botaoBloquear =
+                      alvoBloqueio && !bloqueio && (!r.billing?.asaasChargeId || r.status === "CANCELADO") ? (
+                        <button
+                          type="button"
+                          onClick={() => setBloquearAlvo(alvoBloqueio)}
+                          title="Bloquear esta cobrança — abre a janela para registrar o motivo"
+                          aria-label={`Bloquear cobrança de ${r.consumerUnit.nome}`}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-red-200 bg-white text-red-700 hover:bg-red-50 dark:border-red-900 dark:bg-transparent dark:text-red-300 dark:hover:bg-red-950/40 transition-colors text-xs font-semibold"
+                        >
+                          <Lock className="h-3.5 w-3.5" />
+                          Bloquear
+                        </button>
+                      ) : null;
                     // Visualizar vale nos dois caminhos: mesmo travada, o
                     // operador precisa poder abrir o rascunho pra entender.
-                    const botaoVisualizar = r.billing ? (
+                    const botaoVisualizarSo = r.billing ? (
                       <button
                         type="button"
                         onClick={() =>
@@ -1460,8 +1532,19 @@ export default function FaturamentoUCMesPage() {
                         Visualizar
                       </button>
                     ) : null;
+                    const botaoVisualizar = (
+                      <>
+                        {botaoVisualizarSo}
+                        {botaoBloquear}
+                      </>
+                    );
                     return (
-                      <tr key={r.consumerUnit.id} className="border-b last:border-0 hover:bg-muted/30 transition-colors">
+                      <tr
+                        key={r.consumerUnit.id}
+                        className={`border-b last:border-0 transition-colors ${
+                          bloqueio ? "bg-red-50/70 dark:bg-red-950/20" : "hover:bg-muted/30"
+                        }`}
+                      >
                         <td className="pl-3 pr-1 py-2.5" data-export="ignorar">
                           {podeCobrarEmLote(r) && (
                             <input
@@ -1474,7 +1557,17 @@ export default function FaturamentoUCMesPage() {
                           )}
                         </td>
                         <td className="px-3 py-2.5 font-mono text-xs">{formatCodigoUc(r.consumerUnit.codigoUc)}</td>
-                        <td className="px-3 py-2.5 font-medium">{r.consumerUnit.nome}</td>
+                        <td className="px-3 py-2.5 font-medium">
+                          {r.consumerUnit.nome}
+                          {bloqueio && (
+                            <span className="block text-xs font-normal text-red-700 dark:text-red-300">
+                              Bloqueada{bloqueio.por ? ` por ${bloqueio.por}` : ""} em{" "}
+                              {new Date(bloqueio.em).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })} ·{" "}
+                              {bloqueio.motivoTexto}
+                              {bloqueio.escopo === "UC" ? " · UC inteira" : ""}
+                            </span>
+                          )}
+                        </td>
                         <td className="px-3 py-2.5 text-right tabular-nums">
                           <div className="inline-flex items-center justify-end gap-1.5">
                             {r.billing?.valorCobranca != null ? formatBRL(r.billing.valorCobranca) : "-"}
@@ -1499,7 +1592,11 @@ export default function FaturamentoUCMesPage() {
                         </td>
                         <td className="px-3 py-2.5 text-center">
                           <div className="inline-flex items-center gap-2 whitespace-nowrap">
-                            <Badge className={`${st.className} text-white`}>{st.label}</Badge>
+                            {bloqueio ? (
+                              <Badge className="bg-red-700 text-white">Bloqueada</Badge>
+                            ) : (
+                              <Badge className={`${st.className} text-white`}>{st.label}</Badge>
+                            )}
                             {/* Vencimento do boleto ao lado do "Enviado ao Asaas" e do "Atrasado". */}
                             {["ENVIADO_ASAAS", "ATRASADO"].includes(statusExibido(r)) &&
                               /^\d{4}-\d{2}-\d{2}/.test(r.billing?.dataVencimento ?? "") && (
@@ -1550,7 +1647,31 @@ export default function FaturamentoUCMesPage() {
                         </td>
                         <td className="px-3 py-2.5 text-center">
                           <div className="flex items-center justify-center gap-1">
-                            {travadoPorImplantacao ? (
+                            {bloqueio && alvoBloqueio ? (
+                              /* 🔒 BLOQUEIO MANUAL — decisão do operador, com motivo.
+                                 Vence as outras travas. Desbloquear volta ao fluxo normal. */
+                              <>
+                                {botaoVisualizarSo}
+                                <button
+                                  type="button"
+                                  onClick={() => setVerBloqueio({ alvo: alvoBloqueio, bloqueio })}
+                                  title={`Motivo: ${bloqueio.motivoTexto}`}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-100 text-red-800 hover:bg-red-200 dark:bg-red-950/40 dark:text-red-200 dark:hover:bg-red-900/40 transition-colors text-xs font-semibold"
+                                >
+                                  <Lock className="h-3.5 w-3.5" />
+                                  Ver motivo
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDesbloquear(alvoBloqueio.billingId)}
+                                  title="Tirar o bloqueio — a cobrança volta ao fluxo normal"
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded border border-green-200 bg-white text-green-800 hover:bg-green-50 dark:border-green-900 dark:bg-transparent dark:text-green-300 dark:hover:bg-green-950/40 transition-colors text-xs font-semibold"
+                                >
+                                  <LockOpen className="h-3.5 w-3.5" />
+                                  Desbloquear
+                                </button>
+                              </>
+                            ) : travadoPorImplantacao ? (
                               /* 0. TRAVA — UC nunca compensou, não pode ser faturada.
                                  Não é "aguardando fatura": a fatura pode até ter
                                  chegado, o que não chegou foi o abatimento. */
@@ -2254,6 +2375,26 @@ export default function FaturamentoUCMesPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* 🔒 BLOQUEIO MANUAL — janelas (components/billing/bloqueio-cobranca-dialog.tsx) */}
+      {bloquearAlvo && (
+        <BloquearCobrancaDialog
+          alvo={bloquearAlvo}
+          onClose={() => setBloquearAlvo(null)}
+          onDone={async () => {
+            setBloquearAlvo(null);
+            await refreshRows();
+          }}
+        />
+      )}
+      {verBloqueio && (
+        <VerBloqueioDialog
+          alvo={verBloqueio.alvo}
+          bloqueio={verBloqueio.bloqueio}
+          onClose={() => setVerBloqueio(null)}
+          onDesbloquear={() => handleDesbloquear(verBloqueio.alvo.billingId)}
+        />
       )}
 
       {/* PREVIEW MODAL — rascunho do PDF do demonstrativo */}

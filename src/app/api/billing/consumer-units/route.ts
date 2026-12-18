@@ -7,6 +7,7 @@ import { SEM_UC_BRASIL_SOLAR } from "@/lib/uc-origem";
 import { ucsLiberadasParaFaturar } from "@/lib/uc-trava-faturamento";
 import { contatosDasUcs, travaContatoAtiva } from "@/lib/uc-trava-contato";
 import { STATUS_TRAVA_CONFERENCIA } from "@/lib/fatura-conferencia";
+import { SELECT_BLOQUEIO_UC, bloqueioVigente } from "@/lib/cobranca-bloqueio";
 
 /**
  * GET /api/billing/consumer-units?ano=2026&mes=4  → lista do mês
@@ -56,6 +57,7 @@ export async function GET(req: NextRequest) {
         codigoUc: true,
         cpfCnpj: true,
         distribuidora: true,
+        ...SELECT_BLOQUEIO_UC,
         consumer: {
           select: {
             id: true,
@@ -116,6 +118,8 @@ export async function GET(req: NextRequest) {
     // PDF da fatura de energia (RGE/CPFL) do mês — o "olho" da coluna Cobrança.
     faturaPdfUrl: faturaByUc.get(u.id)?.pdfUrl ?? null,
     emImplantacao: !jaCompensaram.has(u.id),
+    // 🔒 BLOQUEIO MANUAL (lib/cobranca-bloqueio.ts) — o da competência vence o da UC.
+    bloqueio: bloqueioVigente(billingByUc.get(u.id), u),
     // 🔒 DUPLA CONFERÊNCIA (lib/fatura-conferencia.ts) — a recusa dura mora no
     // servidor; aqui a tela mostra O QUE divergiu e deixa o operador escolher.
     conferencia: (() => {

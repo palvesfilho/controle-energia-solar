@@ -18,6 +18,11 @@
  * Falha de aviso NÃO cancela a cobrança — o erro de cada canal fica gravado em
  * `emailErro` / `whatsappErro` para o operador clicar "Reenviar" na tela.
  */
+import {
+  SKIP_COBRANCA_BLOQUEADA,
+  bloqueioDaCobranca,
+  mensagemBloqueio,
+} from "@/lib/cobranca-bloqueio";
 import { SKIP_VALOR_DESATUALIZADO, travaValorDesatualizado } from "@/lib/cobranca-recalculo";
 import { prisma } from "@/lib/prisma";
 import { emitBillingToAsaas, type EmitBillingOptions } from "@/lib/billing-asaas";
@@ -90,6 +95,19 @@ export async function emitirCobrancaComDemonstrativo(
       skipped: SKIP_SEM_COMPENSACAO,
       error: MENSAGEM_SEM_COMPENSACAO,
     };
+  }
+
+  // 🔒 BLOQUEIO MANUAL — mesmo motivo de repetir (lib/cobranca-bloqueio.ts).
+  {
+    const bloqueio = await bloqueioDaCobranca(billingId);
+    if (bloqueio) {
+      return {
+        ok: false,
+        billingId,
+        skipped: SKIP_COBRANCA_BLOQUEADA,
+        error: mensagemBloqueio(bloqueio),
+      };
+    }
   }
 
   // 🔒 DUPLA CONFERÊNCIA — mesmo motivo de repetir: a frase chega inteira ao

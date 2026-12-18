@@ -67,6 +67,30 @@ const ALVOS: Alvo[] = [
     exige: ["emImplantacao", "travadoPorImplantacao"],
   },
 
+  // 🔒 BLOQUEIO MANUAL (18/12/2026) — cobrança bloqueada com motivo na lista
+  // do mês não pode virar boleto. Ver lib/cobranca-bloqueio.ts.
+  {
+    arquivo: "src/lib/cobranca-bloqueio.ts",
+    porque: "e o modulo do bloqueio manual — define quem esta bloqueado",
+    exige: ["bloqueioDaCobranca", "SKIP_COBRANCA_BLOQUEADA", "cobrancaBloqueioLog"],
+  },
+  {
+    arquivo: "src/lib/billing-asaas.ts",
+    porque: "ponto UNICO de emissao — cobranca bloqueada nao pode virar boleto",
+    exige: ["bloqueioDaCobranca", "SKIP_COBRANCA_BLOQUEADA"],
+  },
+  {
+    arquivo: "src/lib/emit-cobranca.ts",
+    porque: "pipeline do demonstrativo — a recusa do bloqueio chega antes do Asaas",
+    exige: ["bloqueioDaCobranca", "mensagemBloqueio"],
+  },
+  {
+    arquivo:
+      "src/app/api/admin/faturamento/unidades-consumidoras/[id]/validar-demonstrativo/route.ts",
+    porque: "validar acende o botao de cobrar — cobranca bloqueada nao pode ser validada",
+    exige: ["bloqueioDaCobranca"],
+  },
+
   // 🔒 DUPLA CONFERÊNCIA (14/11/2026) — fatura com divergência entre a leitura
   // da Infosimples e o PDF não pode ser cobrada. Ver lib/fatura-conferencia.ts.
   {

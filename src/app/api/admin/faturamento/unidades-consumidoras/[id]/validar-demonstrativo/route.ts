@@ -20,6 +20,7 @@ import {
   cobrancaTravadaPorConferencia,
 } from "@/lib/fatura-conferencia";
 import { avaliarContato, contatoDaUc } from "@/lib/uc-trava-contato";
+import { bloqueioDaCobranca, mensagemBloqueio } from "@/lib/cobranca-bloqueio";
 
 interface RouteCtx {
   params: Promise<{ id: string }>;
@@ -50,6 +51,14 @@ export async function POST(_req: NextRequest, ctx: RouteCtx) {
   // prometer uma cobrança que o Asaas depois recusa.
   if (!(await ucLiberadaParaFaturar(billing.consumerUnitId))) {
     return NextResponse.json({ error: MENSAGEM_SEM_COMPENSACAO }, { status: 409 });
+  }
+  // 🔒 BLOQUEIO MANUAL — validar acende "Realizar Cobrança"; bloqueada, a
+  // emissão recusaria depois (lib/cobranca-bloqueio.ts).
+  {
+    const bloqueio = await bloqueioDaCobranca(id);
+    if (bloqueio) {
+      return NextResponse.json({ error: mensagemBloqueio(bloqueio) }, { status: 409 });
+    }
   }
   // 🔒 DUPLA CONFERÊNCIA — validar acende "Realizar Cobrança"; com a fatura
   // divergente (Infosimples × PDF) a emissão recusaria depois.

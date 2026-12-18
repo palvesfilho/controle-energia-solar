@@ -620,14 +620,21 @@ model ConsumerUnit {
   // Default GESTORA porque é o que as 74 UCs de fatura única já faziam; UC nova
   // vinda do gerador de propostas entra como CLIENTE (ver nova/page.tsx).
   // Quem lê isto para decidir caixa é a agenda (task PAGAR_FATURA).
-  pagadorFaturaEnergia String  @default("GESTORA") @map("pagador_fatura_energia")
-  percentBandeira      Float?  @map("percent_bandeira")
+  pagadorFaturaEnergia       String    @default("GESTORA") @map("pagador_fatura_energia")
+  percentBandeira            Float?    @map("percent_bandeira")
   // % do CONSUMO INSTANTÂNEO (mesma convenção do percentCompensado: fração
   // cobrada). Só a regra DESC_COMPENSADA_INSTANTEO usa — negociação pode ter
   // um % no compensado e outro no instantâneo. Null = usa o percentCompensado.
-  percentInstantaneo   Float?  @map("percent_instantaneo")
-  regraVencimento      String? @map("regra_vencimento")
-  valorVencimento      Float?  @map("valor_vencimento")
+  percentInstantaneo         Float?    @map("percent_instantaneo")
+  regraVencimento            String?   @map("regra_vencimento")
+  // 🔒 BLOQUEIO MANUAL DE COBRANÇA da UC inteira ("até desbloquear") — vale
+  // para todas as competências. Ver lib/cobranca-bloqueio.ts.
+  cobrancaBloqueadaEm        DateTime? @map("cobranca_bloqueada_em")
+  cobrancaBloqueadaPor       String?   @map("cobranca_bloqueada_por")
+  cobrancaBloqueioMotivo     String?   @map("cobranca_bloqueio_motivo")
+  cobrancaBloqueioExplicacao String?   @map("cobranca_bloqueio_explicacao")
+  cobrancaBloqueioReverEm    DateTime? @map("cobranca_bloqueio_rever_em") @db.Date
+  valorVencimento            Float?    @map("valor_vencimento")
 
   // Contrato
   statusContrato      String?   @map("status_contrato")
@@ -797,6 +804,16 @@ model ConsumerUnitBilling {
   // devolve o controle ao cálculo. Ver lib/cobranca-recalculo.ts.
   valorCobrancaManual  Boolean   @default(false) @map("valor_cobranca_manual")
   observacoes          String?
+
+  // 🔒 BLOQUEIO MANUAL DA COBRANÇA (Paulo, 18/12/2026) — operador trava esta
+  // competência com motivo. Enquanto `bloqueadaEm` estiver preenchido a
+  // cobrança não é emitida (avulsa, lote, pipeline). Ver lib/cobranca-bloqueio.ts.
+  // Bloqueio "da UC inteira" mora em ConsumerUnit.cobrancaBloqueadaEm.
+  bloqueadaEm        DateTime? @map("bloqueada_em")
+  bloqueadaPor       String?   @map("bloqueada_por")
+  bloqueioMotivo     String?   @map("bloqueio_motivo")
+  bloqueioExplicacao String?   @map("bloqueio_explicacao")
+  bloqueioReverEm    DateTime? @map("bloqueio_rever_em") @db.Date
 
   // Status: PENDENTE → ENVIADO_ASAAS → PARCIALMENTE_PAGO → PAGO | ATRASADO | CANCELADO
   // PARCIALMENTE_PAGO: cobrança parcelada com pelo menos 1 parcela paga, mas ainda há parcelas em aberto.
@@ -3327,4 +3344,24 @@ model ComunicadoEnvio {
   @@unique([comunicadoId, destinatarioTipo, destinatarioId])
   @@index([comunicadoId])
   @@map("comunicado_envios")
+}
+
+// Histórico de bloqueio/desbloqueio manual de cobrança (lib/cobranca-bloqueio.ts).
+// Só cresce: cada clique em Bloquear/Desbloquear vira uma linha.
+model CobrancaBloqueioLog {
+  id             String    @id @default(cuid())
+  consumerUnitId String    @map("consumer_unit_id")
+  billingId      String?   @map("billing_id")
+  ano            Int?
+  mes            Int?
+  acao           String // BLOQUEIO | DESBLOQUEIO
+  escopo         String // MES | UC
+  motivo         String?
+  explicacao     String?
+  reverEm        DateTime? @map("rever_em") @db.Date
+  usuario        String
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  @@index([consumerUnitId])
+  @@map("cobranca_bloqueio_log")
 }

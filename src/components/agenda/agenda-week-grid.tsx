@@ -11,6 +11,7 @@ import {
   Users,
   Gauge,
   KeyRound,
+  Lock,
   ShieldCheck,
   CheckCircle2,
   AlertCircle,
@@ -100,6 +101,10 @@ const TYPE_META: Record<AgendaTaskType, { icon: React.ElementType; tone: string 
   CADASTRAR_ACESSO_CONCESSIONARIA: {
     icon: KeyRound,
     tone: "border-l-amber-500 bg-amber-50 dark:bg-amber-950/30",
+  },
+  REVER_BLOQUEIO_COBRANCA: {
+    icon: Lock,
+    tone: "border-l-red-500 bg-red-50 dark:bg-red-950/30",
   },
 };
 

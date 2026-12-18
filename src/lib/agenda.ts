@@ -1,3 +1,4 @@
+import { textoMotivo } from "@/lib/cobranca-bloqueio";
 import { prisma } from "./prisma";
 import { formatCodigoUc } from "./uc-codigo";
 import {
@@ -37,7 +38,8 @@ export type AgendaTaskType =
   | "PAGAR_INVESTIDOR"
   | "INFORMAR_LEITURA_RGE"
   | "CONFERIR_PAGAMENTO_RGE"
-  | "CADASTRAR_ACESSO_CONCESSIONARIA";
+  | "CADASTRAR_ACESSO_CONCESSIONARIA"
+  | "REVER_BLOQUEIO_COBRANCA";
 
 /**
  * Dias após o pagamento interno (pagoEm) sem confirmação da concessionária
@@ -468,6 +470,68 @@ export async function getTasksForWeek(start: Date, end: Date): Promise<AgendaTas
     });
   }
 
+  // ─── 7) REVER_BLOQUEIO_COBRANCA ───────────────────────────────────────
+  // Cobrança bloqueada à mão na lista do mês com "Rever em" (lib/cobranca-
+  // bloqueio.ts). Cai no dia marcado; vencida e ainda bloqueada, repete na
+  // semana atual (mesma lógica do acesso). Desbloquear limpa a data → a tarefa
+  // some sozinha. Dois escopos: a competência (billing) e a UC inteira.
+  {
+    const ate = endOfDayInstant(windowEnd);
+    const [bills, ucs] = await Promise.all([
+      prisma.consumerUnitBilling.findMany({
+        where: { bloqueadaEm: { not: null }, bloqueioReverEm: { not: null, lte: ate } },
+        select: {
+          id: true, ano: true, mes: true, bloqueioReverEm: true, bloqueioMotivo: true,
+          consumerUnit: { select: { id: true, nome: true, codigoUc: true } },
+        },
+      }),
+      // origem-ok: o bloqueio é marcado UC a UC na tela da Associação
+      prisma.consumerUnit.findMany({
+        where: { cobrancaBloqueadaEm: { not: null }, cobrancaBloqueioReverEm: { not: null, lte: ate } },
+        select: { id: true, nome: true, codigoUc: true, cobrancaBloqueioReverEm: true, cobrancaBloqueioMotivo: true },
+      }),
+    ]);
+    const itens = [
+      ...bills.map((b) => ({
+        key: `B-${b.id}`, rever: b.bloqueioReverEm!, motivo: b.bloqueioMotivo, uc: b.consumerUnit,
+        ano: b.ano, mes: b.mes, sourceType: "ConsumerUnitBilling", sourceId: b.id,
+      })),
+      ...ucs.map((u) => ({
+        key: `U-${u.id}`, rever: u.cobrancaBloqueioReverEm!, motivo: u.cobrancaBloqueioMotivo,
+        uc: { id: u.id, nome: u.nome, codigoUc: u.codigoUc },
+        ano: null as number | null, mes: null as number | null, sourceType: "ConsumerUnit", sourceId: u.id,
+      })),
+    ];
+    const hojeRef = today;
+    for (const it of itens) {
+      const prazo = toDateOnly(it.rever)!;
+      const naJanela = isWithin(prazo, windowStart, windowEnd);
+      if (!naJanela && windowEnd < hojeRef) continue;
+      const scheduled = naJanela ? prazo : windowStart;
+      const mesRef = it.ano && it.mes
+        ? `${it.ano}-${String(it.mes).padStart(2, "0")}`
+        : `${hojeRef.getUTCFullYear()}-${String(hojeRef.getUTCMonth() + 1).padStart(2, "0")}`;
+      tasks.push({
+        id: `BLOQ-${it.key}-${ymd(scheduled)}`,
+        type: "REVER_BLOQUEIO_COBRANCA",
+        title: `Rever cobrança bloqueada — ${it.uc.nome}`,
+        subtitle: `${textoMotivo(it.motivo)}${it.ano ? ` · ${String(it.mes).padStart(2, "0")}/${it.ano}` : " · UC inteira"}`,
+        scheduledFor: scheduled,
+        dueDate: prazo,
+        status: prazo < hojeRef ? "OVERDUE" : "PENDING",
+        sourceEntityType: it.sourceType,
+        sourceEntityId: it.sourceId,
+        href: `/admin/faturamento/unidades-consumidoras/${mesRef}`,
+        mesReferencia: it.mes,
+        anoReferencia: it.ano,
+        consumerUnitId: it.uc.id,
+        consumerUnitLabel: `${formatCodigoUc(it.uc.codigoUc)} — ${it.uc.nome}`,
+        valor: null,
+        pagaInvestidor: false,
+      });
+    }
+  }
+
   // Antes do "marco zero" só aparecem DONE — esconde pendências/atrasos legados
   // mas preserva o histórico de tarefas concluídas (ex.: faturas do backup Lumi).
   const filtered = AGENDA_MIN_DATE
@@ -509,4 +573,5 @@ export const TASK_TYPE_LABEL: Record<AgendaTaskType, string> = {
   INFORMAR_LEITURA_RGE: "Informar leitura RGE",
   CONFERIR_PAGAMENTO_RGE: "Conferir pagamento RGE",
   CADASTRAR_ACESSO_CONCESSIONARIA: "Cadastrar acesso à concessionária",
+  REVER_BLOQUEIO_COBRANCA: "Rever cobrança bloqueada",
 };
