@@ -32,7 +32,7 @@ const consumerNavItems: Array<{ title: string; href: string; icon: React.Element
   { title: "Meu Perfil", href: "/perfil", icon: User },
 ];
 
-export function MobileNav({ role }: { role: UserRole }) {
+export function MobileNav({ role, verFluxoCaixa = false }: { role: UserRole; verFluxoCaixa?: boolean }) {
   const pathname = usePathname();
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
 
@@ -43,7 +43,7 @@ export function MobileNav({ role }: { role: UserRole }) {
   const isConsumer = role === "CONSUMER";
   const simpleItems = isInvestor ? investorNavItems : isConsumer ? consumerNavItems : null;
   const currentModule = detectAdminModule(pathname);
-  const adminItems = simpleItems ? [] : getAdminItems(role, currentModule);
+  const adminItems = simpleItems ? [] : getAdminItems(role, currentModule, verFluxoCaixa);
   const moduleMeta = MODULE_META[currentModule];
   const ModuleIcon = moduleMeta.icon;
 

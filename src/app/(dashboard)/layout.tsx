@@ -1,9 +1,10 @@
-﻿import { getEstadoAcesso } from "@/lib/auth-compat";
+import { getEstadoAcesso } from "@/lib/auth-compat";
 import { redirect } from "next/navigation";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Header } from "@/components/layout/header";
 import { SemAcesso } from "@/components/auth/sem-acesso";
 import { UserRole } from "@/types/next-auth";
+import { podeVerFluxoCaixa } from "@/lib/acesso-fluxo-caixa";
 
 export default async function DashboardLayout({
   children,
@@ -25,12 +26,13 @@ export default async function DashboardLayout({
   }
 
   const role = acesso.session.user.role as UserRole;
+  const verFluxoCaixa = podeVerFluxoCaixa(acesso.session.user.email);
 
   return (
     <div className="flex h-screen overflow-hidden">
-      <Sidebar role={role} />
+      <Sidebar role={role} verFluxoCaixa={verFluxoCaixa} />
       <div className="flex flex-1 flex-col overflow-hidden">
-        <Header role={role} />
+        <Header role={role} verFluxoCaixa={verFluxoCaixa} />
         <main className="flex-1 overflow-y-auto bg-slate-50 p-4 md:p-6">
           {children}
         </main>

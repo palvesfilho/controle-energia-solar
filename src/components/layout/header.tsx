@@ -61,7 +61,7 @@ const MOTIVATIONAL_MESSAGES = [
   "Um bom gestor transforma desafios em oportunidades.",
 ];
 
-export function Header({ role }: { role: UserRole }) {
+export function Header({ role, verFluxoCaixa = false }: { role: UserRole; verFluxoCaixa?: boolean }) {
   const { user } = useUser();
   const { signOut } = useClerk();
   const [motivation, setMotivation] = useState<string | null>(null);
@@ -88,7 +88,7 @@ export function Header({ role }: { role: UserRole }) {
             <Menu className="h-5 w-5" />
           </SheetTrigger>
           <SheetContent side="left" className="w-64 p-0">
-            <MobileNav role={role} />
+            <MobileNav role={role} verFluxoCaixa={verFluxoCaixa} />
           </SheetContent>
         </Sheet>
         <div className="flex items-center gap-2">

@@ -249,8 +249,15 @@ function filterAdminNavItems(
   return out;
 }
 
-export function getAdminItems(role: UserRole, currentModule: "assoc" | "bs"): NavEntry[] {
-  const base = filterAdminNavItems(adminNavItems, role, currentModule);
+export function getAdminItems(
+  role: UserRole,
+  currentModule: "assoc" | "bs",
+  verFluxoCaixa = false,
+): NavEntry[] {
+  // Fluxo de Caixa: só o Paulo (lib/acesso-fluxo-caixa.ts), além do perfil.
+  const base = filterAdminNavItems(adminNavItems, role, currentModule).filter(
+    (i) => verFluxoCaixa || i.kind !== "leaf" || i.href !== "/admin/fluxo-caixa",
+  );
   if (canAccessSection(role, "usuarios")) {
     return [...base, userManagementItem];
   }
