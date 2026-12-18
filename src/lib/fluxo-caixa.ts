@@ -99,6 +99,12 @@ export interface FluxoCaixa {
     saldoProjetado: number;
   };
   avisos: string[];
+  /**
+   * Saídas do mês com data JÁ PASSADA e sem pagamento registrado no sistema
+   * (ficam fora do gráfico, ver o ⚠️ acima). Entram no "Previsto" do quadro
+   * Previsto × Realizado — eram esperadas no mês.
+   */
+  saidasSemRegistro: { contasEnergia: number; investidores: number };
   fonteEntradas: "ASAAS" | "BANCO";
   asaasConsultadoEm: string | null;
   foraDoSistema: number;
@@ -600,6 +606,10 @@ export async function calcularFluxoCaixa(
     itens,
     totais: { recebido, aReceber, vencido, pago, aPagar, entradas, saidas, saldo: round2(entradas - saidas), aEmitir, saldoProjetado: round2(entradas - saidas + aEmitir) },
     avisos,
+    saidasSemRegistro: {
+      contasEnergia: round2(contasVencidasSemPgtoValor),
+      investidores: round2(investidoresPassadosValor),
+    },
   };
 }
 

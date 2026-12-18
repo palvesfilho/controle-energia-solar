@@ -267,6 +267,45 @@ export async function listPayments(
   return out;
 }
 
+/** Saldo disponível da conta agora (só leitura). */
+export async function getBalance(): Promise<number> {
+  const r = await asaasFetch<{ balance: number }>("/finance/balance", { method: "GET" });
+  return r.balance;
+}
+
+/** Movimento do extrato da conta (GET /financialTransactions). */
+export interface AsaasFinancialTransaction {
+  id: string;
+  value: number;
+  /** Saldo da conta logo depois deste movimento. */
+  balance: number;
+  type: string;
+  date: string; // YYYY-MM-DD
+  description: string | null;
+}
+
+/**
+ * Extrato da conta entre duas datas (inclusive), só leitura, paginado.
+ * A API devolve do MAIS NOVO para o MAIS ANTIGO — conferido em 17/12/2026:
+ * nessa ordem `anterior.balance = atual.balance - atual.value` sem quebra.
+ */
+export async function listFinancialTransactions(
+  startDate: string,
+  finishDate: string,
+): Promise<AsaasFinancialTransaction[]> {
+  const out: AsaasFinancialTransaction[] = [];
+  for (let offset = 0; offset < 20_000; offset += 100) {
+    const qs = new URLSearchParams({ startDate, finishDate, limit: "100", offset: String(offset) });
+    const r = await asaasFetch<{ data: AsaasFinancialTransaction[]; hasMore: boolean }>(
+      `/financialTransactions?${qs.toString()}`,
+      { method: "GET" },
+    );
+    out.push(...(r.data ?? []));
+    if (!r.hasMore) break;
+  }
+  return out;
+}
+
 /** Configuração de um webhook da conta (só leitura). */
 export interface AsaasWebhookConfig {
   url: string;

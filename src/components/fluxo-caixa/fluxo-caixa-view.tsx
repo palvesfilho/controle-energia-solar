@@ -26,7 +26,8 @@ import {
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { formatBRL } from "@/lib/formatters";
-import type { FluxoCaixa, FluxoItem, FluxoTipo } from "@/lib/fluxo-caixa";
+import type { FluxoCaixa, FluxoCategoria, FluxoItem, FluxoTipo } from "@/lib/fluxo-caixa";
+import type { ContaAsaasMes } from "@/lib/fluxo-caixa-conta";
 
 /**
  * Tela do Fluxo de Caixa — layout escolhido pelo Paulo em 12/12/2026 (de 3
@@ -38,7 +39,7 @@ import type { FluxoCaixa, FluxoItem, FluxoTipo } from "@/lib/fluxo-caixa";
  * Clicar num dia do gráfico abre esse dia no extrato.
  */
 
-const COR: Record<FluxoTipo | "saldo" | "projetado", string> = {
+const COR: Record<FluxoTipo | "saldo" | "projetado" | "conta", string> = {
   RECEBIDO: "#059669",
   A_RECEBER: "#6ee7b7",
   VENCIDO: "#f59e0b",
@@ -47,6 +48,7 @@ const COR: Record<FluxoTipo | "saldo" | "projetado", string> = {
   A_EMITIR: "#14532d",
   saldo: "#1e3a8a",
   projetado: "#14532d",
+  conta: "#7c3aed",
 };
 
 const ROTULO: Record<FluxoTipo, string> = {
@@ -147,7 +149,7 @@ function Avisos({ avisos }: { avisos: string[] }) {
   );
 }
 
-function Legenda() {
+function Legenda({ comConta }: { comConta: boolean }) {
   return (
     <div className="mt-3 flex flex-wrap gap-4 text-xs">
       {TIPOS.map((k) => (
@@ -164,6 +166,12 @@ function Legenda() {
         <TracoLinha cor={COR.projetado} tracejada />
         Saldo se emitir as cobranças pendentes nas datas previstas
       </span>
+      {comConta && (
+        <span className="flex items-center gap-1.5 font-medium text-violet-800">
+          <TracoLinha cor={COR.conta} />
+          Saldo na conta Asaas (real até ontem, tracejado = previsto)
+        </span>
+      )}
     </div>
   );
 }
@@ -225,6 +233,8 @@ interface LinhaDia {
   A_PAGAR: number;
   saldo: number;
   projetado: number;
+  contaReal?: number | null;
+  contaPrevista?: number | null;
 }
 
 function DicaDia({ active, payload }: { active?: boolean; payload?: Array<{ payload: LinhaDia }> }) {
@@ -257,6 +267,12 @@ function DicaDia({ active, payload }: { active?: boolean; payload?: Array<{ payl
       <p className="text-emerald-900">
         Se emitir as pendentes: <span className="font-semibold tabular-nums">{formatBRL(l.projetado)}</span>
       </p>
+      {(l.contaReal ?? l.contaPrevista) != null && (
+        <p className="text-violet-800">
+          Conta Asaas{l.contaReal == null ? " (previsto)" : ""}:{" "}
+          <span className="font-semibold tabular-nums">{formatBRL((l.contaReal ?? l.contaPrevista)!)}</span>
+        </p>
+      )}
       <p className="mt-1 text-muted-foreground">Clique para abrir o dia no extrato</p>
     </div>
   );
@@ -396,16 +412,298 @@ function ExtratoMes({
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Conta Asaas (o dinheiro de verdade)
+// ─────────────────────────────────────────────────────────────────────────────
+
+function horaBR(iso: string): string {
+  return new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
+}
+
+function ContaAsaas({ conta, erro, fluxo }: { conta: ContaAsaasMes | null; erro: string | null; fluxo: FluxoCaixa }) {
+  if (!conta) {
+    return (
+      <Card className="border-violet-200 bg-violet-50/50">
+        <CardContent className="p-4 text-sm text-violet-900">
+          Saldo da conta Asaas indisponível agora{erro ? ` (${erro})` : ""}. O resto da tela segue normal.
+        </CardContent>
+      </Card>
+    );
+  }
+  const m = conta.movimentos;
+  const t = fluxo.totais;
+  return (
+    <Card className="border-violet-200 bg-violet-50/40">
+      <CardHeader className="pb-2">
+        <CardTitle className="text-base text-violet-900">Conta Asaas — o dinheiro de verdade</CardTitle>
+        <p className="text-xs text-muted-foreground">
+          Saldo e extrato lidos do Asaas às {horaBR(conta.consultadoEm)}. Diferente dos cartões abaixo (resultado do
+          mês, que começa do zero e conta boleto em aberto), aqui só entra o que já caiu ou saiu da conta.
+        </p>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <Kpi rotulo="Saldo na conta agora" valor={conta.saldoAgora} cor={COR.conta} />
+          {conta.saldoInicioMes != null && (
+            <Kpi rotulo="Saldo no início do mês" valor={conta.saldoInicioMes} cor={COR.conta} tracejado />
+          )}
+          <Kpi
+            rotulo={conta.fimMesEhPrevisto ? "Saldo previsto no fim do mês" : "Saldo no fim do mês"}
+            valor={conta.saldoFimMes}
+            cor={COR.conta}
+            tracejado={conta.fimMesEhPrevisto}
+            detalhe={
+              conta.fimMesEhPrevisto
+                ? `agora + ${formatBRL(t.aReceber)} a receber − ${formatBRL(t.aPagar)} a pagar`
+                : undefined
+            }
+          />
+          {conta.fimMesEhPrevisto && (
+            <Kpi
+              rotulo="… e se emitir as pendentes"
+              valor={conta.saldoFimMes + t.aEmitir}
+              cor={COR.projetado}
+              tracejado
+              detalhe={`+ ${formatBRL(t.aEmitir)} a emitir`}
+            />
+          )}
+        </div>
+        {conta.saldoInicioMes != null && (
+          <p className="text-xs text-violet-900">
+            Extrato do mês: <b className="tabular-nums">{formatBRL(conta.saldoInicioMes)}</b> no início
+            {" "}+ <span className="tabular-nums">{formatBRL(m.recebimentos)}</span> recebidos
+            {" "}− <span className="tabular-nums">{formatBRL(-m.transferencias)}</span> transferidos/pagos
+            {" "}− <span className="tabular-nums">{formatBRL(-m.taxas)}</span> de taxas
+            {m.outros !== 0 && (
+              <>
+                {" "}{m.outros > 0 ? "+" : "−"} <span className="tabular-nums">{formatBRL(Math.abs(m.outros))}</span> outros
+              </>
+            )}
+            . Vencido em aberto ({formatBRL(t.vencido)}) não entra no previsto: não tem data para cair.
+          </p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Previsto × Realizado
+// ─────────────────────────────────────────────────────────────────────────────
+
+function somaItens(itens: FluxoItem[], cat: FluxoCategoria, tipo: FluxoTipo): number {
+  return itens.filter((i) => i.categoria === cat && i.tipo === tipo).reduce((a, i) => a + i.valor, 0);
+}
+
+interface LinhaPxR {
+  rotulo: string;
+  previsto: number;
+  realizado: number;
+  aindaVai: number;
+  atrasado: number;
+  atrasadoRotulo: string;
+  saida?: boolean;
+  total?: boolean;
+  italico?: boolean;
+}
+
+function Pct({ realizado, previsto }: { realizado: number; previsto: number }) {
+  if (!previsto) return <span className="text-muted-foreground">—</span>;
+  const p = Math.round((realizado / previsto) * 100);
+  return (
+    <span className="inline-flex items-center gap-2">
+      <span className="h-1.5 w-16 overflow-hidden rounded-full bg-slate-200">
+        <span className="block h-full rounded-full bg-slate-600" style={{ width: `${Math.min(100, Math.max(0, p))}%` }} />
+      </span>
+      <span className="w-10 text-right tabular-nums">{p}%</span>
+    </span>
+  );
+}
+
+function PrevistoRealizado({ fluxo, conta }: { fluxo: FluxoCaixa; conta: ContaAsaasMes | null }) {
+  const it = fluxo.itens;
+  const t = fluxo.totais;
+  const sr = fluxo.saidasSemRegistro;
+
+  const ceP = somaItens(it, "CONTA_ENERGIA", "PAGO");
+  const ceA = somaItens(it, "CONTA_ENERGIA", "A_PAGAR");
+  const invP = somaItens(it, "INVESTIDOR", "PAGO");
+  const invA = somaItens(it, "INVESTIDOR", "A_PAGAR");
+
+  const boletos: LinhaPxR = {
+    rotulo: "Boletos (entradas)",
+    previsto: t.recebido + t.aReceber + t.vencido,
+    realizado: t.recebido,
+    aindaVai: t.aReceber,
+    atrasado: t.vencido,
+    atrasadoRotulo: "vencido em aberto",
+  };
+  const contas: LinhaPxR = {
+    rotulo: "Contas de energia da gestora",
+    previsto: ceP + ceA + sr.contasEnergia,
+    realizado: ceP,
+    aindaVai: ceA,
+    atrasado: sr.contasEnergia,
+    atrasadoRotulo: "venceu sem pagamento registrado",
+    saida: true,
+  };
+  const repasses: LinhaPxR = {
+    rotulo: "Repasses aos investidores",
+    previsto: invP + invA + sr.investidores,
+    realizado: invP,
+    aindaVai: invA,
+    atrasado: sr.investidores,
+    atrasadoRotulo: "data passou sem pagamento registrado",
+    saida: true,
+  };
+  const resultado: LinhaPxR = {
+    rotulo: "Resultado do mês (entradas − saídas)",
+    previsto: boletos.previsto - contas.previsto - repasses.previsto,
+    realizado: boletos.realizado - contas.realizado - repasses.realizado,
+    aindaVai: boletos.aindaVai - contas.aindaVai - repasses.aindaVai,
+    atrasado: boletos.atrasado - contas.atrasado - repasses.atrasado,
+    atrasadoRotulo: "",
+    total: true,
+  };
+  const naoEmitidas: LinhaPxR = {
+    rotulo: "Cobranças ainda não emitidas",
+    previsto: t.aEmitir,
+    realizado: 0,
+    aindaVai: t.aEmitir,
+    atrasado: 0,
+    atrasadoRotulo: "",
+    italico: true,
+  };
+  const linhas = [boletos, contas, repasses, resultado, naoEmitidas];
+
+  const v = (n: number, saida?: boolean) => (n === 0 ? "—" : `${saida ? "− " : ""}${formatBRL(n)}`);
+
+  const pagoGestor = t.pago;
+  const saiuAsaas = conta ? -conta.movimentos.transferencias : 0;
+
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-base">Previsto × Realizado</CardTitle>
+        <p className="text-xs text-muted-foreground">
+          Previsto = tudo o que era esperado no mês (boletos com vencimento no mês, contas de energia e repasses com
+          data no mês). Realizado = o que já foi pago/recebido.
+        </p>
+      </CardHeader>
+      <CardContent className="space-y-6">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead />
+              <TableHead className="text-right">Previsto</TableHead>
+              <TableHead className="text-right">Realizado</TableHead>
+              <TableHead className="text-right">Ainda vai vencer</TableHead>
+              <TableHead className="text-right">Atrasado / sem registro</TableHead>
+              <TableHead className="w-36 text-right">% realizado</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {linhas.map((l) => (
+              <TableRow
+                key={l.rotulo}
+                className={cn(l.total && "border-t-2 bg-slate-50 font-semibold", l.italico && "italic text-emerald-900")}
+              >
+                <TableCell>{l.rotulo}</TableCell>
+                <TableCell className="text-right tabular-nums">{l.total ? formatBRL(l.previsto) : v(l.previsto, l.saida)}</TableCell>
+                <TableCell className={cn("text-right tabular-nums", !l.total && (l.saida ? "text-red-700" : "text-emerald-700"))}>
+                  {l.total ? formatBRL(l.realizado) : v(l.realizado, l.saida)}
+                </TableCell>
+                <TableCell className="text-right tabular-nums text-muted-foreground">
+                  {l.total ? formatBRL(l.aindaVai) : v(l.aindaVai, l.saida)}
+                </TableCell>
+                <TableCell className="text-right tabular-nums text-amber-700" title={l.atrasadoRotulo}>
+                  {l.total ? formatBRL(l.atrasado) : v(l.atrasado, l.saida)}
+                  {!l.total && l.atrasado !== 0 && (
+                    <span className="block text-[10px] font-normal text-muted-foreground">{l.atrasadoRotulo}</span>
+                  )}
+                </TableCell>
+                <TableCell className="text-right">
+                  {l.total || l.italico ? null : <Pct realizado={l.realizado} previsto={l.previsto} />}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+
+        {conta && conta.saldoInicioMes != null && (
+          <div>
+            <p className="mb-2 text-sm font-medium">Realizado no Gestor × extrato da conta Asaas</p>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead />
+                  <TableHead className="text-right">No Gestor (Fluxo)</TableHead>
+                  <TableHead className="text-right">Na conta Asaas</TableHead>
+                  <TableHead className="text-right">Diferença</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                <TableRow>
+                  <TableCell>
+                    Recebido
+                    <span className="block text-[11px] text-muted-foreground">
+                      Gestor inclui baixa manual (Pix direto, dinheiro) e cartão aprovado ainda não creditado
+                    </span>
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">{formatBRL(t.recebido)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{formatBRL(conta.movimentos.recebimentos)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{formatBRL(t.recebido - conta.movimentos.recebimentos)}</TableCell>
+                </TableRow>
+                <TableRow>
+                  <TableCell>
+                    Saiu
+                    <span className="block text-[11px] text-muted-foreground">
+                      Gestor = contas e repasses marcados como pagos (de qualquer conta, ex.: C6); Asaas = transferências e
+                      pagamentos feitos pela conta Asaas
+                    </span>
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">{formatBRL(pagoGestor)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{formatBRL(saiuAsaas)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{formatBRL(pagoGestor - saiuAsaas)}</TableCell>
+                </TableRow>
+                <TableRow>
+                  <TableCell>Taxas do Asaas</TableCell>
+                  <TableCell className="text-right tabular-nums text-muted-foreground">não entra</TableCell>
+                  <TableCell className="text-right tabular-nums">{formatBRL(-conta.movimentos.taxas)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{formatBRL(conta.movimentos.taxas)}</TableCell>
+                </TableRow>
+              </TableBody>
+            </Table>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Tela
 // ─────────────────────────────────────────────────────────────────────────────
 
-export function FluxoCaixaView({ fluxo }: { fluxo: FluxoCaixa }) {
+export function FluxoCaixaView({
+  fluxo,
+  conta = null,
+  contaErro = null,
+}: {
+  fluxo: FluxoCaixa;
+  conta?: ContaAsaasMes | null;
+  contaErro?: string | null;
+}) {
   const [abertos, setAbertos] = useState<Set<string>>(() => new Set());
   const t = fluxo.totais;
 
-  const dados: LinhaDia[] = useMemo(
-    () =>
-      fluxo.dias.map((d) => ({
+  const dados: LinhaDia[] = useMemo(() => {
+    // Conta Asaas: linha cheia até o último dia real, tracejada daí em diante
+    // (o último dia real repete na tracejada para as duas se encontrarem).
+    const porDia = new Map((conta?.porDia ?? []).map((p) => [p.data, p]));
+    const ultimoReal = [...(conta?.porDia ?? [])].reverse().find((p) => !p.previsto)?.data;
+    return fluxo.dias.map((d) => {
+      const c = porDia.get(d.data);
+      return {
         data: d.data,
         dia: d.data.slice(8, 10),
         RECEBIDO: d.recebido,
@@ -417,9 +715,11 @@ export function FluxoCaixaView({ fluxo }: { fluxo: FluxoCaixa }) {
         A_PAGAR: -d.aPagar,
         saldo: d.saldoAcumulado,
         projetado: d.saldoProjetado,
-      })),
-    [fluxo.dias],
-  );
+        contaReal: c && !c.previsto ? c.saldo : null,
+        contaPrevista: c && (c.previsto || c.data === ultimoReal) ? c.saldo : null,
+      };
+    });
+  }, [fluxo.dias, conta]);
 
   const hojeNoMes = fluxo.dias.some((d) => d.data === fluxo.hoje);
 
@@ -438,6 +738,8 @@ export function FluxoCaixaView({ fluxo }: { fluxo: FluxoCaixa }) {
 
   return (
     <div className="space-y-6">
+      <ContaAsaas conta={conta} erro={contaErro} fluxo={fluxo} />
+
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Kpi rotulo="Recebido" valor={t.recebido} cor={COR.RECEBIDO} />
         <Kpi rotulo="A receber (emitido)" valor={t.aReceber} cor={COR.A_RECEBER} />
@@ -467,7 +769,8 @@ export function FluxoCaixaView({ fluxo }: { fluxo: FluxoCaixa }) {
           <CardTitle className="text-base">Entradas e saídas por dia</CardTitle>
           <p className="text-xs text-muted-foreground">
             Entradas acima do zero, saídas abaixo. Barras tracejadas = cobranças ainda não emitidas, no vencimento
-            previsto. Saldo sem o saldo inicial da conta.
+            previsto. Linhas azul e verde = resultado do mês (começa do zero); linha roxa = saldo de verdade na conta
+            Asaas.
           </p>
         </CardHeader>
         <CardContent>
@@ -510,12 +813,28 @@ export function FluxoCaixaView({ fluxo }: { fluxo: FluxoCaixa }) {
                   strokeDasharray="7 4"
                   dot={false}
                 />
+                {conta && (
+                  <Line type="monotone" dataKey="contaReal" stroke={COR.conta} strokeWidth={2.5} dot={false} connectNulls={false} />
+                )}
+                {conta && (
+                  <Line
+                    type="monotone"
+                    dataKey="contaPrevista"
+                    stroke={COR.conta}
+                    strokeWidth={2}
+                    strokeDasharray="3 3"
+                    dot={false}
+                    connectNulls={false}
+                  />
+                )}
               </ComposedChart>
             </ResponsiveContainer>
           </div>
-          <Legenda />
+          <Legenda comConta={!!conta} />
         </CardContent>
       </Card>
+
+      <PrevistoRealizado fluxo={fluxo} conta={conta} />
 
       <ExtratoMes fluxo={fluxo} abertos={abertos} setAbertos={setAbertos} />
     </div>
