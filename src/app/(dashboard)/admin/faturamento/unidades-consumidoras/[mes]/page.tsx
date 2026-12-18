@@ -1500,8 +1500,8 @@ export default function FaturamentoUCMesPage() {
                         <td className="px-3 py-2.5 text-center">
                           <div className="inline-flex items-center gap-2 whitespace-nowrap">
                             <Badge className={`${st.className} text-white`}>{st.label}</Badge>
-                            {/* Vencimento do boleto ao lado do "Enviado ao Asaas". */}
-                            {statusExibido(r) === "ENVIADO_ASAAS" &&
+                            {/* Vencimento do boleto ao lado do "Enviado ao Asaas" e do "Atrasado". */}
+                            {["ENVIADO_ASAAS", "ATRASADO"].includes(statusExibido(r)) &&
                               /^\d{4}-\d{2}-\d{2}/.test(r.billing?.dataVencimento ?? "") && (
                                 <span className="text-xs text-muted-foreground tabular-nums">
                                   venc.{" "}
