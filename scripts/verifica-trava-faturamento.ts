@@ -32,32 +32,32 @@ const ALVOS: Alvo[] = [
     arquivo: "src/lib/uc-trava-faturamento.ts",
     porque:
       "e o modulo da trava — sem ele nao ha regra nenhuma para os outros chamarem",
-    exige: ["ucJaCompensou", "ucsQueJaCompensaram", "FATURA_COMPENSADA"],
+    exige: ["ucJaCompensou", "ucsQueJaCompensaram", "FATURA_COMPENSADA", "ucLiberadaParaFaturar", "ucsLiberadasParaFaturar"],
   },
   {
     arquivo: "src/lib/billing-asaas.ts",
     porque:
       "e o ponto UNICO por onde passam a emissao avulsa, o lote e o pipeline do demonstrativo",
-    exige: ["ucJaCompensou", "SKIP_SEM_COMPENSACAO"],
+    exige: ["ucLiberadaParaFaturar", "SKIP_SEM_COMPENSACAO"],
   },
   {
     arquivo: "src/lib/emit-cobranca.ts",
     porque:
       "e o pipeline do demonstrativo — a recusa precisa chegar antes de qualquer ida ao Asaas",
-    exige: ["ucJaCompensou", "MENSAGEM_SEM_COMPENSACAO"],
+    exige: ["ucLiberadaParaFaturar", "MENSAGEM_SEM_COMPENSACAO"],
   },
   {
     arquivo:
       "src/app/api/admin/faturamento/unidades-consumidoras/[id]/validar-demonstrativo/route.ts",
     porque:
       "validar e o gesto que ACENDE o botao 'Realizar Cobranca' — deixar validar e prometer uma cobranca que a emissao recusa",
-    exige: ["ucJaCompensou", "MENSAGEM_SEM_COMPENSACAO"],
+    exige: ["ucLiberadaParaFaturar", "MENSAGEM_SEM_COMPENSACAO"],
   },
   {
     arquivo: "src/app/api/billing/consumer-units/route.ts",
     porque:
       "alimenta a tela do mes — sem `emImplantacao` o botao fica aceso e o operador clica pra ouvir 'nao'",
-    exige: ["ucsQueJaCompensaram", "emImplantacao"],
+    exige: ["ucsLiberadasParaFaturar", "emImplantacao"],
   },
   {
     arquivo:

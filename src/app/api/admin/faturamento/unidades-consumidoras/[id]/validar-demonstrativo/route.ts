@@ -13,7 +13,7 @@ import { isAdminRole } from "@/lib/roles";
 import { prisma } from "@/lib/prisma";
 import {
   MENSAGEM_SEM_COMPENSACAO,
-  ucJaCompensou,
+  ucLiberadaParaFaturar,
 } from "@/lib/uc-trava-faturamento";
 import {
   MENSAGEM_FATURA_DIVERGENTE,
@@ -48,7 +48,7 @@ export async function POST(_req: NextRequest, ctx: RouteCtx) {
   // A emissão já trava (lib/uc-trava-faturamento.ts), mas validar é o gesto que
   // ACENDE o botão "Realizar Cobrança": deixar validar seria deixar a tela
   // prometer uma cobrança que o Asaas depois recusa.
-  if (!(await ucJaCompensou(billing.consumerUnitId))) {
+  if (!(await ucLiberadaParaFaturar(billing.consumerUnitId))) {
     return NextResponse.json({ error: MENSAGEM_SEM_COMPENSACAO }, { status: 409 });
   }
   // 🔒 DUPLA CONFERÊNCIA — validar acende "Realizar Cobrança"; com a fatura

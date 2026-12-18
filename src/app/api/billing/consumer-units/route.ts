@@ -4,7 +4,7 @@ import { authOptions } from "@/lib/auth-options";
 import { prisma } from "@/lib/prisma";
 import { isAdminRole } from "@/lib/roles";
 import { SEM_UC_BRASIL_SOLAR } from "@/lib/uc-origem";
-import { ucsQueJaCompensaram } from "@/lib/uc-trava-faturamento";
+import { ucsLiberadasParaFaturar } from "@/lib/uc-trava-faturamento";
 import { contatosDasUcs, travaContatoAtiva } from "@/lib/uc-trava-contato";
 import { STATUS_TRAVA_CONFERENCIA } from "@/lib/fatura-conferencia";
 
@@ -98,7 +98,8 @@ export async function GET(req: NextRequest) {
   // A recusa dura mora no servidor (lib/uc-trava-faturamento.ts); isto aqui é
   // só para a tela desabilitar o botão em vez de deixar clicar e falhar. Uma
   // consulta para todas as UCs do mês, não uma por linha.
-  const jaCompensaram = await ucsQueJaCompensaram(units.map((u) => u.id));
+  // FAT_UNICA fica fora da trava (cobra a fatura RGE cheia) — ver ucLiberadaParaFaturar.
+  const jaCompensaram = await ucsLiberadasParaFaturar(units.map((u) => u.id));
 
   // 🔒 TRAVA DE CONTATO — mesma ideia: a recusa dura mora no servidor
   // (lib/uc-trava-contato.ts); isto aqui é para a tela mostrar O QUE FALTA e

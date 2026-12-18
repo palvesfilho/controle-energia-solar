@@ -26,7 +26,7 @@ import { notificarCobranca, type ResultadoNotificacao } from "@/lib/notificar-co
 import {
   MENSAGEM_SEM_COMPENSACAO,
   SKIP_SEM_COMPENSACAO,
-  ucJaCompensou,
+  ucLiberadaParaFaturar,
 } from "@/lib/uc-trava-faturamento";
 import {
   MENSAGEM_FATURA_DIVERGENTE,
@@ -83,7 +83,7 @@ export async function emitirCobrancaComDemonstrativo(
   // `emitBillingToAsaas` também trava (é o ponto único), mas repetir aqui é de
   // propósito: assim a recusa chega ao operador com a frase inteira ANTES de
   // qualquer ida ao Asaas, em vez de um `skipped` genérico no meio do pipeline.
-  if (!(await ucJaCompensou(pre.consumerUnitId))) {
+  if (!(await ucLiberadaParaFaturar(pre.consumerUnitId))) {
     return {
       ok: false,
       billingId,

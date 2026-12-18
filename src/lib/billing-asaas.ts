@@ -19,7 +19,7 @@ import { isOrigemBrasilSolar } from "@/lib/uc-origem";
 import {
   MENSAGEM_SEM_COMPENSACAO,
   SKIP_SEM_COMPENSACAO,
-  ucJaCompensou,
+  ucLiberadaParaFaturar,
 } from "@/lib/uc-trava-faturamento";
 import {
   MENSAGEM_FATURA_DIVERGENTE,
@@ -169,7 +169,7 @@ export async function emitBillingToAsaas(
   // é a implantação, e um "no_value" mandaria o operador procurar defeito no
   // cálculo. Este é o ponto único por onde passam a emissão avulsa, o lote e o
   // pipeline do demonstrativo — ver lib/uc-trava-faturamento.ts.
-  if (!(await ucJaCompensou(uc.id))) {
+  if (!(await ucLiberadaParaFaturar(uc.id))) {
     return {
       billingId,
       ok: false,

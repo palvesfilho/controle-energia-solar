@@ -18,7 +18,7 @@ import {
 } from "./date-only";
 import { PRAZO_ANALISE_RGE_DIAS } from "./transferencia-creditos";
 import { precisaConferenciaManual, type SituacaoProtocolo } from "./rge-protocolo";
-import { ucsQueJaCompensaram } from "./uc-trava-faturamento";
+import { ucsLiberadasParaFaturar } from "./uc-trava-faturamento";
 import { SEM_UC_BRASIL_SOLAR } from "./uc-origem";
 import { formatCodigoUc } from "./uc-codigo";
 import { avulsasVencidas, whereFaturaEmAtraso } from "./inadimplencia";
@@ -426,7 +426,7 @@ export async function getPainelDoDia(): Promise<PainelDoDia> {
   {
     // Trava dura: UC que nunca compensou não pode ser faturada. Ela sai da
     // fila (não é trabalho possível) e entra no aviso.
-    const compensaram = await ucsQueJaCompensaram(
+    const compensaram = await ucsLiberadasParaFaturar(
       Array.from(new Set(cobrancasPendentes.map((c) => c.consumerUnitId))),
     );
     const mesAtual = hoje.getUTCFullYear() * 12 + hoje.getUTCMonth();

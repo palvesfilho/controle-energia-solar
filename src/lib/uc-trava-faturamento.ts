@@ -70,6 +70,49 @@ export async function ucsQueJaCompensaram(ids: string[]): Promise<Set<string>> {
   );
 }
 
+/**
+ * 🔓 EXCEÇÃO FAT_UNICA (decisão do Paulo, 17/12/2026).
+ *
+ * Na regra FAT_UNICA a gestora PAGA a conta da RGE pelo cliente e cobra dele
+ * uma fatura única. Enquanto o rateio não cai, não há desconto nenhum a
+ * prometer — o `billing-calculator` cobra só o valor da fatura RGE (ver
+ * `semCreditoNaFatura`). Travar aqui deixava a gestora pagando a conta sem
+ * receber de volta (caso LABIMED - ANTIGA MULTIVACIN). Por isso essas regras
+ * ficam FORA da trava de implantação. As demais (PERCENTUAL_SOBRE_COMPENSADO,
+ * DESC_COMPENSADA_INSTANTEO…) seguem travadas: lá o cliente paga a RGE direto
+ * e cobrar antes da compensação seria cobrar por um desconto que não veio.
+ *
+ * `ucJaCompensou` / `ucsQueJaCompensaram` continuam dizendo só o FATO
+ * ("já compensou?") — quem decide se pode COBRAR é `ucLiberadaParaFaturar`.
+ */
+export function regraIsentaDaTravaImplantacao(regra: string | null | undefined): boolean {
+  return !!regra && regra.startsWith("FAT_UNICA");
+}
+
+/** Pode emitir cobrança? Já compensou OU está numa regra FAT_UNICA. */
+export async function ucLiberadaParaFaturar(consumerUnitId: string): Promise<boolean> {
+  const uc = await prisma.consumerUnit.findUnique({
+    where: { id: consumerUnitId },
+    select: { regraRemuneracao: true },
+  });
+  if (regraIsentaDaTravaImplantacao(uc?.regraRemuneracao)) return true;
+  return ucJaCompensou(consumerUnitId);
+}
+
+/** Versão em lote de `ucLiberadaParaFaturar`. */
+export async function ucsLiberadasParaFaturar(ids: string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const [compensaram, fatUnica] = await Promise.all([
+    ucsQueJaCompensaram(ids),
+    prisma.consumerUnit.findMany({
+      where: { id: { in: ids }, regraRemuneracao: { startsWith: "FAT_UNICA" } },
+      select: { id: true },
+    }),
+  ]);
+  for (const u of fatUnica) compensaram.add(u.id);
+  return compensaram;
+}
+
 export interface ResultadoTrava {
   liberado: boolean;
   /** Preenchido só quando `liberado` é false. */
@@ -89,7 +132,7 @@ export async function travaFaturamentoPorBilling(
     select: { consumerUnitId: true },
   });
   if (!billing) return { liberado: false, motivo: "Cobrança não encontrada" };
-  if (await ucJaCompensou(billing.consumerUnitId)) {
+  if (await ucLiberadaParaFaturar(billing.consumerUnitId)) {
     return { liberado: true, consumerUnitId: billing.consumerUnitId };
   }
   return {
