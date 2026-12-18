@@ -104,6 +104,7 @@ export async function ucsLiberadasParaFaturar(ids: string[]): Promise<Set<string
   if (ids.length === 0) return new Set();
   const [compensaram, fatUnica] = await Promise.all([
     ucsQueJaCompensaram(ids),
+    // origem-ok: só lê a regra das UCs cujos ids o chamador já escolheu (e filtrou)
     prisma.consumerUnit.findMany({
       where: { id: { in: ids }, regraRemuneracao: { startsWith: "FAT_UNICA" } },
       select: { id: true },
