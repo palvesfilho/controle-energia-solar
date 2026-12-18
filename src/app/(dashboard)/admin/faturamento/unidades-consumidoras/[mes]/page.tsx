@@ -1498,7 +1498,17 @@ export default function FaturamentoUCMesPage() {
                           </div>
                         </td>
                         <td className="px-3 py-2.5 text-center">
-                          <Badge className={`${st.className} text-white`}>{st.label}</Badge>
+                          <div className="inline-flex items-center gap-2 whitespace-nowrap">
+                            <Badge className={`${st.className} text-white`}>{st.label}</Badge>
+                            {/* Vencimento do boleto ao lado do "Enviado ao Asaas". */}
+                            {statusExibido(r) === "ENVIADO_ASAAS" &&
+                              /^\d{4}-\d{2}-\d{2}/.test(r.billing?.dataVencimento ?? "") && (
+                                <span className="text-xs text-muted-foreground tabular-nums">
+                                  venc.{" "}
+                                  {r.billing!.dataVencimento!.slice(0, 10).split("-").reverse().join("/")}
+                                </span>
+                              )}
+                          </div>
                         </td>
                         <td className="px-3 py-2.5">
                           <div className="flex items-center justify-center gap-2">

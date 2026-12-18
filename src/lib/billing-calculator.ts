@@ -42,6 +42,11 @@
  *    DESC_COMPENSADA_INSTANTEO o cliente paga a RGE direto — a devolução é
  *    DELE e NÃO entra na cobrança (decisão do Paulo, 14/12/2026).
  *
+ * 🆕 FAT_UNICA sem NENHUMA compensação na fatura (UC na regra, rateio ainda
+ *    não caiu na RGE): cobra o valorTotal da RGE, sem desconto (Paulo,
+ *    17/12/2026). Só quando a fatura prova que não há crédito — ver
+ *    `semCreditoNaFatura`.
+ *
  * Regra legada DESC_FATURA_COMPENSADA_DOMMO retorna null com mensagem
  * "ainda não implementada".
  */
@@ -62,6 +67,14 @@ export interface BillInput extends PrecoKwhInput {
   // Esses campos representam APENAS o crédito da nossa usina (linhas oUC).
   injetadaOucTeValor: number | null;
   injetadaOucTusdValor: number | null;
+  // Sinais de crédito em kWh — servem SÓ para provar que a fatura não tem
+  // compensação nenhuma (UC na FAT_UNICA que ainda não entrou no rateio).
+  // `undefined` = o chamador não informou → NÃO assume "sem crédito"
+  // (OCR corrompido também deixa os injetadaOuc* null).
+  injetadaOucTeKwh?: number | null;
+  injetadaOucTusdKwh?: number | null;
+  energiaCompensada?: number | null;
+  energiaInjetada?: number | null;
   // Geração própria do cliente (Lei 14.300) — linhas "Energia Ativa Injetada"
   // sem "oUC". Subtraída do compensado antes de aplicar o desconto da Associação,
   // porque 100% do benefício é do cliente.
@@ -168,16 +181,48 @@ function calcularPercentualSobreCompensadoBase(
   // DESC_COMPENSADA_INSTANTEO cobra a compensação na PRÓPRIA UC, não o oUC.
   const compensadoNaPropriaUc = regraNome === "DESC_COMPENSADA_INSTANTEO";
 
+  // FAT_UNICA com fatura SEM NENHUMA compensação (UC na regra mas ainda sem
+  // rateio na RGE) — decisão do Paulo, 17/12/2026: cobra o cliente igual, pelo
+  // valor da fatura RGE, sem desconto. Só vale quando a fatura PROVA que não há
+  // crédito (oUC TE/TUSD vazios em R$ e kWh, compensada/injetada zeradas, sem
+  // crédito de bandeira nem ajuste de saldo) e o chamador mandou esses sinais.
+  // Um lado do oUC sem o outro continua sendo OCR quebrado → segue bloqueado.
+  const vazio = (v: number | null | undefined) => v == null || Math.abs(v) < 0.005;
+  const semCreditoNaFatura =
+    somarValorTotal &&
+    !compensadoNaPropriaUc &&
+    bill.injetadaOucTeKwh !== undefined &&
+    bill.injetadaOucTusdKwh !== undefined &&
+    bill.energiaCompensada !== undefined &&
+    bill.energiaInjetada !== undefined &&
+    bill.injetadaOucTeValor == null &&
+    bill.injetadaOucTusdValor == null &&
+    vazio(bill.injetadaOucTeKwh) &&
+    vazio(bill.injetadaOucTusdKwh) &&
+    vazio(bill.energiaCompensada) &&
+    vazio(bill.energiaInjetada) &&
+    vazio(bill.bandeiraAmarelaCreditoValor) &&
+    vazio(bill.bandeiraVermelhaCreditoValor) &&
+    vazio(bill.bandeiraVermelha2CreditoValor) &&
+    vazio(bill.ajusteSaldoCredito) &&
+    // sem valorTotal não há o que repassar — cairia em cobrança R$ 0
+    bill.valorTotal != null &&
+    bill.valorTotal > 0;
+
   if (compensadoNaPropriaUc) {
     if (bill.energiaInjetadaPropriaTeValor == null && bill.energiaInjetadaPropriaTusdValor == null)
       problemas.push("Sem compensação na própria UC (Energia Ativa Injetada TE/TUSD) na fatura");
+  } else if (semCreditoNaFatura) {
+    problemas.push(
+      "Fatura sem compensação (UC ainda sem rateio) — cobrado o valor da fatura RGE, sem desconto",
+    );
   } else {
     if (bill.injetadaOucTeValor == null) problemas.push("Sem injetadaOucTeValor na fatura");
     if (bill.injetadaOucTusdValor == null) problemas.push("Sem injetadaOucTusdValor na fatura");
   }
 
   const descontoContrato = unit.percentCompensado;
-  if (descontoContrato == null) problemas.push("UC sem Desconto de Contrato cadastrado");
+  if (descontoContrato == null && !semCreditoNaFatura) problemas.push("UC sem Desconto de Contrato cadastrado");
 
   const descontoBandeira = unit.percentBandeira;
 
@@ -191,9 +236,11 @@ function calcularPercentualSobreCompensadoBase(
       ? Math.abs(bill.energiaInjetadaPropriaTeValor ?? 0) +
         Math.abs(bill.energiaInjetadaPropriaTusdValor ?? 0)
       : null
-    : bill.injetadaOucTeValor != null && bill.injetadaOucTusdValor != null
-      ? Math.abs(bill.injetadaOucTeValor) + Math.abs(bill.injetadaOucTusdValor)
-      : null;
+    : semCreditoNaFatura
+      ? 0
+      : bill.injetadaOucTeValor != null && bill.injetadaOucTusdValor != null
+        ? Math.abs(bill.injetadaOucTeValor) + Math.abs(bill.injetadaOucTusdValor)
+        : null;
 
   // 1.5) Geração própria — exposta no detalhamento apenas pra auditoria.
   //      NÃO entra na fórmula porque já foi separada nos campos oUC — exceto
@@ -214,9 +261,11 @@ function calcularPercentualSobreCompensadoBase(
 
   // 3) Parcela de energia: (compensada + ajuste) × percentCompensado.
   const parcelaEnergia =
-    energiaCompensadaValor != null && descontoContrato != null
-      ? (energiaCompensadaValor + (ajusteSaldoValor ?? 0)) * descontoContrato
-      : null;
+    semCreditoNaFatura
+      ? 0
+      : energiaCompensadaValor != null && descontoContrato != null
+        ? (energiaCompensadaValor + (ajusteSaldoValor ?? 0)) * descontoContrato
+        : null;
 
   // 4) Crédito de bandeira — soma dos absolutos das 3 cores (mês verde = 0).
   const bandeiraCreditoValor =
