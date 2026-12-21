@@ -21,7 +21,7 @@ import { precisaConferenciaManual, type SituacaoProtocolo } from "./rge-protocol
 import { ucsLiberadasParaFaturar } from "./uc-trava-faturamento";
 import { SEM_UC_BRASIL_SOLAR } from "./uc-origem";
 import { formatCodigoUc } from "./uc-codigo";
-import { avulsasVencidas, whereFaturaEmAtraso } from "./inadimplencia";
+import { avulsasVencidas, parceladasEmAtraso, whereFaturaEmAtraso } from "./inadimplencia";
 
 /**
  * Painel do Dia — a tela de entrada do módulo Associação.
@@ -209,9 +209,10 @@ export async function getPainelDoDia(): Promise<PainelDoDia> {
     rateiosPendentes,
     transferenciasEnviadas,
     cobrancasPendentes,
-    cobrancasEmAtraso,
+    cobrancasUnicasEmAtraso,
     novidades,
     avulsasEmAtraso,
+    parceladasAtrasadas,
   ] = await Promise.all([
     Promise.all(janelas.map((j) => getTasksForWeek(j.inicio, j.fim))),
 
@@ -283,7 +284,11 @@ export async function getPainelDoDia(): Promise<PainelDoDia> {
 
     // Boletos criados direto no Asaas (acordos, parcelamentos…), vencidos.
     avulsasVencidas(hoje),
+
+    // Cobrança parcelada: só a parcela vencida e não paga (lib/inadimplencia.ts).
+    parceladasEmAtraso(inicioHoje),
   ]);
+  const cobrancasEmAtraso = [...cobrancasUnicasEmAtraso, ...parceladasAtrasadas];
 
   // ─── Filas vindas da Agenda ───────────────────────────────────────────
   const vistos = new Set<string>();

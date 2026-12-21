@@ -191,6 +191,19 @@ function cobrancaEmitida(b: Row["billing"] | null | undefined): boolean {
 
 function emAtraso(r: Row, hoje = hojeSpYmd()): boolean {
   if (r.status === "PAGO" || r.status === "CANCELADO") return false;
+  // Parcelada: atrasada só se ALGUMA parcela emitida venceu sem pagamento — a
+  // data do pai é a da 1ª parcela, que pode já estar paga (mesma regra de
+  // `parceladasEmAtraso` em lib/inadimplencia.ts).
+  const parcelas = parseInstallments(r.billing?.installments ?? null);
+  if (parcelas?.length) {
+    return parcelas.some(
+      (p) =>
+        !!p.asaasChargeId &&
+        !p.pagoEm &&
+        p.asaasStatus !== "DELETED" &&
+        (p.asaasStatus === "OVERDUE" || p.dueDate < hoje),
+    );
+  }
   if (r.status === "ATRASADO") return true;
   const venc = r.billing?.dataVencimento?.slice(0, 10);
   return cobrancaEmitida(r.billing) && !!venc && venc < hoje;

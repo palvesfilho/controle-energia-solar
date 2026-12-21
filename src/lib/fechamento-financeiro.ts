@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { diffDaysOnly, startOfDayInstant, todayInBrasil } from "@/lib/date-only";
-import { avulsasVencidas, whereFaturaEmAtraso } from "@/lib/inadimplencia";
+import { avulsasVencidas, parceladasEmAtraso, whereFaturaEmAtraso } from "@/lib/inadimplencia";
 
 // ============================================================
 // Cálculo do Fechamento Financeiro (DRE) — regime de CAIXA.
@@ -223,7 +223,9 @@ async function getInadimplencia(
   const hojeData = todayInBrasil();
   const inicioHoje = startOfDayInstant(hojeData);
   const avulsas = await avulsasVencidas(hojeData);
-  const rows = await prisma.consumerUnitBilling.findMany({
+  // Parcelada: só a(s) parcela(s) vencida(s) e não paga(s).
+  const parceladas = (await parceladasEmAtraso(inicioHoje)).filter((r) => (r.valorCobranca ?? 0) > 0);
+  const unicas = await prisma.consumerUnitBilling.findMany({
     where: {
       ...whereFaturaEmAtraso(inicioHoje),
       valorCobranca: { not: null, gt: 0 },
@@ -244,6 +246,7 @@ async function getInadimplencia(
     },
     orderBy: { dataVencimento: "asc" },
   });
+  const rows = [...unicas, ...parceladas];
 
   const faixas: Record<string, InadimplenciaFaixa> = {
     "1-30 dias": { label: "1-30 dias", qtd: 0, valor: 0 },
