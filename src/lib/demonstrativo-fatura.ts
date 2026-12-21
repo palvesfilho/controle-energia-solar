@@ -224,10 +224,24 @@ export async function loadDemonstrativoFaturaData(
     select: { anoReferencia: true, mesReferencia: true, historicoConsumo: true },
   });
   const ordem = (b: { anoReferencia: number; mesReferencia: number }) => b.anoReferencia * 12 + b.mesReferencia;
-  const painel =
-    comPainel.filter((b) => ordem(b) <= refCobranca).sort((a, b) => ordem(b) - ordem(a))[0] ??
-    comPainel.filter((b) => ordem(b) > refCobranca).sort((a, b) => ordem(a) - ordem(b))[0];
-  const historicoImpresso = lerHistoricoImpresso(painel?.historicoConsumo ?? null);
+  // 21/12/2026 — junta os painéis de TODAS as faturas (não só o mais recente):
+  // a RGE às vezes reinicia o painel (VACA PROFANA 1.552.571.001-23: o de
+  // DEZ/26 só traz SET–DEZ/26, o de JUN/26 traz ABR/MAI/26, o de JAN/26 traz
+  // 2025) e o gráfico saía com buracos tendo o número em casa. Ordem de
+  // prioridade: painéis até o mês cobrado, do mais antigo ao mais recente
+  // (o mais recente sobrescreve), e por cima de todos o primeiro depois dele
+  // só preenche o que ainda faltar.
+  const historicoImpresso = new Map<string, number>();
+  const ate = comPainel.filter((b) => ordem(b) <= refCobranca).sort((a, b) => ordem(a) - ordem(b));
+  for (const b of ate) {
+    for (const [k, v] of lerHistoricoImpresso(b.historicoConsumo)) historicoImpresso.set(k, v);
+  }
+  const depois = comPainel.filter((b) => ordem(b) > refCobranca).sort((a, b) => ordem(a) - ordem(b));
+  for (const b of depois) {
+    for (const [k, v] of lerHistoricoImpresso(b.historicoConsumo)) {
+      if (!historicoImpresso.has(k)) historicoImpresso.set(k, v);
+    }
+  }
 
   // Acumulados (R$ e kWh)
   const acumulados = await computarAcumulados(uc.id, { ano: billing.ano, mes: billing.mes });
