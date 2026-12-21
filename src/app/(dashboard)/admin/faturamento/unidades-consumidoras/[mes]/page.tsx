@@ -13,6 +13,7 @@ import {
   MAX_INSTALLMENTS,
   generateDueDates,
   splitValueEvenly,
+  parseInstallments,
 } from "@/lib/billing-installments";
 import { formatCodigoUc } from "@/lib/uc-codigo";
 import { useFiltroTabela, type Faceta } from "@/lib/filtro-tabela";
@@ -56,6 +57,8 @@ interface Row {
     notificarWhatsapp?: boolean;
     asaasChargeId?: string | null;
     asaasInvoiceUrl?: string | null;
+    /** Parcelado: JSON das parcelas (cada uma com o seu asaasChargeId). */
+    installments?: string | null;
     pagoEm?: string | null;
     demonstrativoValidadoEm?: string | null;
     demonstrativoValidadoPor?: string | null;
@@ -173,11 +176,24 @@ function hojeSpYmd(): string {
  * vencimento ainda não está atrasada — mesma regra do Asaas). Cobrança nunca
  * emitida não está "em atraso": o cliente nem recebeu o boleto.
  */
+/**
+ * Cobrança EMITIDA no Asaas. Parcelada deixa o `asaasChargeId` principal NULL e
+ * guarda o id de cada parcela em `installments` — olhar só o principal fazia a
+ * linha parcelada voltar a "Realizar Cobrança" e sumia o botão de baixar
+ * (DIMARZARI set/26, 21/12/2026). Mesma regra do servidor (`billing-asaas.ts`,
+ * `temCobrancaAtiva`).
+ */
+function cobrancaEmitida(b: Row["billing"] | null | undefined): boolean {
+  if (!b) return false;
+  if (b.asaasChargeId) return true;
+  return !!parseInstallments(b.installments ?? null)?.some((p) => p.asaasChargeId);
+}
+
 function emAtraso(r: Row, hoje = hojeSpYmd()): boolean {
   if (r.status === "PAGO" || r.status === "CANCELADO") return false;
   if (r.status === "ATRASADO") return true;
   const venc = r.billing?.dataVencimento?.slice(0, 10);
-  return !!r.billing?.asaasChargeId && !!venc && venc < hoje;
+  return cobrancaEmitida(r.billing) && !!venc && venc < hoje;
 }
 
 function statusExibido(r: Row): string {
@@ -200,17 +216,17 @@ const ORDEM_ACAO = [ACAO_AGUARDANDO, ACAO_FATURA_DISPONIVEL, ACAO_REALIZAR, ACAO
 /** Bloqueio manual que vale nesta linha (cobrança emitida e viva fica de fora). */
 function bloqueioAtivo(r: Row): BloqueioRow | null {
   if (!r.bloqueio) return null;
-  if (r.billing?.asaasChargeId && r.status !== "CANCELADO") return null;
+  if (cobrancaEmitida(r.billing) && r.status !== "CANCELADO") return null;
   return r.bloqueio;
 }
 
 function situacaoAcao(r: Row): string {
-  const semEmissao = !r.billing?.asaasChargeId;
+  const semEmissao = !cobrancaEmitida(r.billing);
   const podeTentar = r.billing != null || r.faturaDistribuidoraDisponivel;
   if (bloqueioAtivo(r)) return ACAO_BLOQUEADA;
   if (semEmissao && podeTentar && (r.emImplantacao || r.contato.bloqueia)) return ACAO_TRAVADA;
   if (semEmissao && r.conferencia?.trava) return ACAO_TRAVADA;
-  if (r.billing) return r.billing.asaasChargeId ? ACAO_EMITIDA : ACAO_REALIZAR;
+  if (r.billing) return cobrancaEmitida(r.billing) ? ACAO_EMITIDA : ACAO_REALIZAR;
   return r.faturaDistribuidoraDisponivel ? ACAO_FATURA_DISPONIVEL : ACAO_AGUARDANDO;
 }
 
@@ -332,7 +348,7 @@ const LOTE_MAX = 50;
  */
 function podeCobrarEmLote(r: Row): boolean {
   const b = r.billing;
-  if (!b || b.asaasChargeId) return false;
+  if (!b || cobrancaEmitida(b)) return false;
   if (r.status === "PAGO" || r.status === "CANCELADO") return false;
   if (r.emImplantacao || r.contato.bloqueia || r.conferencia?.trava) return false;
   if (bloqueioAtivo(r)) return false;
@@ -724,7 +740,7 @@ export default function FaturamentoUCMesPage() {
       notificarWhatsapp: r.billing.notificarWhatsapp ?? false,
       emails: r.contato.emails,
       telefone: r.contato.telefone,
-      jaEnviado: !!r.billing.asaasChargeId && r.status !== "CANCELADO",
+      jaEnviado: !!cobrancaEmitida(r.billing) && r.status !== "CANCELADO",
       parcelarAtivo: false,
       parcelasN: 2,
       parcelasIntervaloDias: DEFAULT_INTERVAL_DAYS,
@@ -950,7 +966,7 @@ export default function FaturamentoUCMesPage() {
       }
       const semCobranca =
         !r.billing ||
-        (!r.billing.asaasChargeId && r.status !== "CANCELADO");
+        (!cobrancaEmitida(r.billing) && r.status !== "CANCELADO");
       if (semCobranca) acc.naoCobradas += 1;
       return acc;
     },
@@ -1191,7 +1207,7 @@ export default function FaturamentoUCMesPage() {
                           {formatCodigoUc(r.consumerUnit.codigoUc)}
                         </span>
                         <span className="font-medium">{r.consumerUnit.nome}</span>
-                        {r.billing?.asaasChargeId && (
+                        {cobrancaEmitida(r.billing) && (
                           <span className="ml-2 text-xs text-amber-700 dark:text-amber-300">
                             (cobrança já emitida — confira o boleto)
                           </span>
@@ -1473,19 +1489,19 @@ export default function FaturamentoUCMesPage() {
                     // trava so toma a frente quando ja daria pra tentar cobrar.
                     const travadoPorImplantacao =
                       r.emImplantacao &&
-                      !r.billing?.asaasChargeId &&
+                      !cobrancaEmitida(r.billing) &&
                       (r.billing != null || r.faturaDistribuidoraDisponivel);
                     // 🔒 Trava de contato. Mesma regra da de implantação:
                     // cobrança já emitida fica de fora — a trava impede COMEÇAR
                     // a cobrar, não esconde o "Cancelar" de um boleto vivo.
                     const travadoPorContato =
                       r.contato.bloqueia &&
-                      !r.billing?.asaasChargeId &&
+                      !cobrancaEmitida(r.billing) &&
                       (r.billing != null || r.faturaDistribuidoraDisponivel);
                     // 🔒 Dupla conferência. Mesma regra: cobrança já emitida fica
                     // de fora (o aviso no painel de cima continua aparecendo).
                     const travadoPorConferencia =
-                      !!r.conferencia?.trava && !r.billing?.asaasChargeId;
+                      !!r.conferencia?.trava && !cobrancaEmitida(r.billing);
                     // 🔒 Bloqueio manual (lib/cobranca-bloqueio.ts) — vence as
                     // outras travas: é decisão de gente, com motivo escrito.
                     const bloqueio = bloqueioAtivo(r);
@@ -1501,7 +1517,7 @@ export default function FaturamentoUCMesPage() {
                     // "Bloquear" ao lado do "Visualizar" — só antes de emitir
                     // (emitida e viva, o caminho é cancelar).
                     const botaoBloquear =
-                      alvoBloqueio && !bloqueio && (!r.billing?.asaasChargeId || r.status === "CANCELADO") ? (
+                      alvoBloqueio && !bloqueio && (!cobrancaEmitida(r.billing) || r.status === "CANCELADO") ? (
                         <button
                           type="button"
                           onClick={() => setBloquearAlvo(alvoBloqueio)}
@@ -1629,7 +1645,9 @@ export default function FaturamentoUCMesPage() {
                               temDestino={r.contato.temTelefone}
                             />
                             {/* Reenviar só faz sentido depois de a cobrança existir:
-                                sem boleto não há link de pagamento para avisar. */}
+                                sem boleto não há link de pagamento para avisar.
+                                Parcelada fica de fora (como antes): o reenvio
+                                monta o aviso a partir da cobrança única. */}
                             {r.billing?.asaasChargeId && (
                               <button
                                 type="button"
@@ -1742,13 +1760,32 @@ export default function FaturamentoUCMesPage() {
                                     <Download className="h-3.5 w-3.5" />
                                   </a>
                                 )}
+                                {/* 0b. PARCELADA — um botão por parcela, abre o
+                                    boleto do Asaas daquela parcela (a rota
+                                    pergunta o bankSlipUrl ao Asaas na hora). */}
+                                {!r.billing.asaasChargeId &&
+                                  parseInstallments(r.billing.installments ?? null)?.map((p, i, arr) =>
+                                    p.asaasChargeId ? (
+                                      <a
+                                        key={p.asaasChargeId}
+                                        href={`/api/admin/faturamento/unidades-consumidoras/${r.billing!.id}/boleto?parcela=${i}`}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        title={`Baixar o boleto da parcela ${i + 1}/${arr.length} — ${formatBRL(p.valor)}, vence ${p.dueDate.split("-").reverse().join("/")}${p.pagoEm ? " (paga)" : ""}`}
+                                        className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                                      >
+                                        <Download className="h-3.5 w-3.5" />
+                                        {i + 1}/{arr.length}
+                                      </a>
+                                    ) : null,
+                                  )}
                                 {/* 1. VISUALIZAR COBRANÇA — abre modal com rascunho do PDF */}
                                 {botaoVisualizar}
                                 {/* 2. EDITAR — vai pra página de edição. Depois de
                                     emitida a cobrança fica DESABILITADO: o boleto já
                                     saiu com esses valores. Só volta se a cobrança
                                     for cancelada (pedido do Paulo, 06/12/2026). */}
-                                {r.billing.asaasChargeId && r.status !== "CANCELADO" ? (
+                                {cobrancaEmitida(r.billing) && r.status !== "CANCELADO" ? (
                                   <span
                                     aria-disabled="true"
                                     title="Cobrança já emitida — para editar, cancele a cobrança primeiro"
@@ -1768,7 +1805,7 @@ export default function FaturamentoUCMesPage() {
                                   </Link>
                                 )}
                                 {/* 3. VALIDAR DEMONSTRATIVO — toggle (só antes de emitir) */}
-                                {!r.billing.asaasChargeId && (
+                                {!cobrancaEmitida(r.billing) && (
                                   <button
                                     type="button"
                                     onClick={() =>
@@ -1825,7 +1862,7 @@ export default function FaturamentoUCMesPage() {
                                   }
                                   // Estado 2: Enviada ao Asaas (e não paga/cancelada) → "Cancelar Cobrança" (vermelho)
                                   if (
-                                    r.billing.asaasChargeId &&
+                                    cobrancaEmitida(r.billing) &&
                                     r.status !== "CANCELADO"
                                   ) {
                                     return (
