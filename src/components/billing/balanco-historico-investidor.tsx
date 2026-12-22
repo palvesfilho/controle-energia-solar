@@ -59,6 +59,13 @@ const MES_LABEL = [
   "Jul", "Ago", "Set", "Out", "Nov", "Dez",
 ];
 
+/** DISPONIVEL = cliente pagou; PAGO = pagou e o repasse já saiu. */
+function totalClientePagou(linhas: Linha[]): number {
+  return linhas
+    .filter((l) => l.status === "DISPONIVEL" || l.status === "PAGO")
+    .reduce((t, l) => t + l.valorLiquido, 0);
+}
+
 export function BalancoHistoricoInvestidor({
   plantId,
   destacarMes,
@@ -148,7 +155,7 @@ export function BalancoHistoricoInvestidor({
             Balanço histórico de pagamento ao investidor
           </h2>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Mês a mês: valor devido × valor efetivamente pago × saldo acumulado.
+            Mês a mês: valor devido × valor pago ao investidor × saldo acumulado.
             Pagamento a maior gera débito automático; pagamento a menos fica como aviso.
           </p>
         </div>
@@ -175,8 +182,11 @@ export function BalancoHistoricoInvestidor({
                     <span>
                       Devido: <b>{brl(bloco.totalDevido)}</b>
                     </span>
-                    <span>
-                      Pago: <b>{brl(bloco.totalPago)}</b>
+                    <span title="Soma dos repasses cujo cliente final já pagou a cobrança">
+                      Clientes já pagaram: <b>{brl(totalClientePagou(bloco.linhas))}</b>
+                    </span>
+                    <span title='Repasses registrados pelo botão "Marcar pago"'>
+                      Pago ao investidor: <b>{brl(bloco.totalPago)}</b>
                     </span>
                     <span>
                       Saldo:{" "}
@@ -211,7 +221,7 @@ export function BalancoHistoricoInvestidor({
                         <th className="py-2 px-2 text-left">UC</th>
                         <th className="py-2 px-2 text-right">kWh</th>
                         <th className="py-2 px-2 text-right">Devido</th>
-                        <th className="py-2 px-2 text-right">Pago</th>
+                        <th className="py-2 px-2 text-right">Pago ao investidor</th>
                         <th className="py-2 px-2 text-right">Diferença</th>
                         <th className="py-2 px-2 text-right">Saldo</th>
                         <th className="py-2 px-2 text-center">Status</th>
@@ -379,8 +389,9 @@ export function BalancoHistoricoInvestidor({
 }
 
 function StatusBadge({ status }: { status: string }) {
-  // Mesma nomenclatura do resumo mensal da usina (plant-billing-detail.tsx):
   // DISPONIVEL = cliente final pagou; PAGO = repasse ao investidor já saiu.
+  // Nunca só "Pago": ao lado da coluna do repasse, lia-se que o investidor já
+  // tinha recebido (relatório do ODAIR VENDRAME, 22/12/2026).
   if (status === "PAGO")
     return (
       <Badge className="bg-emerald-600" title="Repasse ao investidor já efetuado">
@@ -393,7 +404,7 @@ function StatusBadge({ status }: { status: string }) {
         variant="secondary"
         title="Cliente final pagou — valor liberado para o fechamento do investidor"
       >
-        Pago
+        Cliente pagou
       </Badge>
     );
   if (status === "AGUARDANDO_PAGAMENTO")
