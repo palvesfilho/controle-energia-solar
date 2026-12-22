@@ -11,7 +11,7 @@
 import { prisma } from "@/lib/prisma";
 import { getPayment, getIdentificationField, getPixQrCode } from "@/lib/asaas";
 import { computarAcumulados } from "@/lib/acumulados";
-import { clientePagaRgeDireto as regraClientePagaRgeDireto, resolverCustoSemDesconto } from "@/lib/billing-calculator";
+import { clientePagaRgeDireto as regraClientePagaRgeDireto, regraCobraInstantaneo, resolverCustoSemDesconto } from "@/lib/billing-calculator";
 import { percentCobradoParaDesconto } from "@/lib/crm-desconto";
 
 export interface DemonstrativoFaturaBoleto {
@@ -249,9 +249,12 @@ export async function loadDemonstrativoFaturaData(
   // Crédito recebido em kWh no MÊS. A RGE imprime a MESMA energia duas vezes
   // (linha TE e linha TUSD, mesmos kWh, tarifas diferentes) — somar dobrava o
   // crédito (TAMARA 10/26: 1.108 em vez de 554). Vale o maior dos dois.
-  const creditoMesKwh = billMes
-    ? Math.max(Math.abs(billMes.injetadaOucTeKwh ?? 0), Math.abs(billMes.injetadaOucTusdKwh ?? 0))
-    : 0;
+  // Usina no telhado (regras do instantâneo): o crédito é o da PRÓPRIA UC — sem
+  // oUC na fatura, o demonstrativo da PRODUZA/EDGAR saía com crédito 0 kWh.
+  const creditoNaPropriaUc = regraCobraInstantaneo(uc.regraRemuneracao);
+  const creditoTe = creditoNaPropriaUc ? billMes?.energiaInjetadaPropriaTeKwh : billMes?.injetadaOucTeKwh;
+  const creditoTusd = creditoNaPropriaUc ? billMes?.energiaInjetadaPropriaTusdKwh : billMes?.injetadaOucTusdKwh;
+  const creditoMesKwh = Math.max(Math.abs(creditoTe ?? 0), Math.abs(creditoTusd ?? 0));
 
   // Saldo de créditos impresso na fatura da RGE (kWh, com 3 casas).
   const saldoRgeKwh = billMes?.saldoCreditos ?? billMes?.saldoInstalacaoKwh ?? null;

@@ -21,6 +21,7 @@ import {
   type DocumentosDoCadastro,
 } from "@/lib/documentos-adesao";
 import { formatCodigoUc } from "@/lib/uc-codigo";
+import { regraCobraInstantaneo } from "@/lib/billing-calculator";
 
 interface UcStatusChange {
   id: string;
@@ -315,7 +316,7 @@ export default function EditarUCPage() {
           lancamentoManual={{
             bloqueio: bloqueioLancamento,
             // Regra que cobra o instantâneo: datas de leitura obrigatórias.
-            exigeLeituras: initialData.regraRemuneracao === "DESC_COMPENSADA_INSTANTEO",
+            exigeLeituras: regraCobraInstantaneo(initialData.regraRemuneracao),
           }}
         />
       </div>

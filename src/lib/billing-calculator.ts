@@ -36,6 +36,13 @@
  *       lança oUC; exigir oUC deixava a cobrança inteira em branco (PRODUZA).
  *       Substituiu a antiga DESC_COMPENSADA (nunca implementada, 0 UCs).
  *
+ *   - FAT_UNICA_COMPENSADA_INSTANTEO (pedido do Paulo, 22/12/2026 — PRODUZA):
+ *       a mesma conta da DESC_COMPENSADA_INSTANTEO + valorTotal RGE.
+ *       Usina no telhado do cliente em que a GESTORA paga a conta da RGE, então
+ *       ela volta na cobrança (e a devolução também, como nas FAT_UNICA).
+ *       O prefixo FAT_UNICA é proposital: libera a trava de implantação
+ *       (lib/uc-trava-faturamento.ts), que vale para quem paga a RGE.
+ *
  * 💸 `devolPagamentoIndevido` entra ao FINAL da cobrança, inteiro e sem
  *    percentual, SÓ nas regras FAT_UNICA (e variante DIMARZARI): ali quem pagou
  *    a conta antiga a maior foi a empresa. Em PERCENTUAL_SOBRE_COMPENSADO e
@@ -58,6 +65,7 @@ export type RegraRemuneracao =
   | "FAT_UNICA_COMPENSADA_BANDEIRAS_DIMARZARI"
   | "PERCENTUAL_SOBRE_COMPENSADO"
   | "DESC_COMPENSADA_INSTANTEO"
+  | "FAT_UNICA_COMPENSADA_INSTANTEO"
   | "DESC_FATURA_COMPENSADA_DOMMO";
 
 // Herda de `PrecoKwhInput` os campos do posto FORA PONTA (Grupo A) — é o preço
@@ -112,13 +120,17 @@ export interface UnitInput {
   percentCompensado: number | null;
   percentBandeira: number | null;
   isGeradoraDescontado?: boolean;
-  /** % do instantâneo (fração cobrada). Só DESC_COMPENSADA_INSTANTEO usa. */
+  /** % do instantâneo (fração cobrada). Só as regras de regraCobraInstantaneo usam. */
   percentInstantaneo?: number | null;
 }
 
-/** Regras em que o consumo instantâneo SEMPRE entra na cobrança (independe da usina). */
+/**
+ * Regras da usina no TELHADO do cliente: o consumo instantâneo SEMPRE entra na
+ * cobrança (independe da regra da usina) e o compensado é o da PRÓPRIA UC
+ * (`energiaInjetadaPropria*`), não o crédito oUC/mUC.
+ */
 export function regraCobraInstantaneo(regra: string | null | undefined): boolean {
-  return regra === "DESC_COMPENSADA_INSTANTEO";
+  return regra === "DESC_COMPENSADA_INSTANTEO" || regra === "FAT_UNICA_COMPENSADA_INSTANTEO";
 }
 
 /**
@@ -178,8 +190,8 @@ function calcularPercentualSobreCompensadoBase(
 ): CalcResultado {
   const problemas: string[] = [];
 
-  // DESC_COMPENSADA_INSTANTEO cobra a compensação na PRÓPRIA UC, não o oUC.
-  const compensadoNaPropriaUc = regraNome === "DESC_COMPENSADA_INSTANTEO";
+  // As regras do telhado cobram a compensação na PRÓPRIA UC, não o oUC.
+  const compensadoNaPropriaUc = regraCobraInstantaneo(regraNome);
 
   // FAT_UNICA com fatura SEM NENHUMA compensação (UC na regra mas ainda sem
   // rateio na RGE) — decisão do Paulo, 17/12/2026: cobra o cliente igual, pelo
@@ -516,6 +528,14 @@ export function calcularValorCobrado(
         unit,
         /* somarValorTotal */ false,
         "DESC_COMPENSADA_INSTANTEO",
+      );
+    // Mesma conta da anterior, mas a gestora paga a RGE e a repassa na cobrança.
+    case "FAT_UNICA_COMPENSADA_INSTANTEO":
+      return calcularPercentualSobreCompensadoBase(
+        bill,
+        unit,
+        /* somarValorTotal */ true,
+        "FAT_UNICA_COMPENSADA_INSTANTEO",
       );
     case "DESC_FATURA_COMPENSADA_DOMMO":
       return notImplementedResult(

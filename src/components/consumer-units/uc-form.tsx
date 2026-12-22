@@ -18,6 +18,7 @@ import {
   isConcessionariaValida,
   normalizeConcessionaria,
 } from "@/lib/concessionarias";
+import { regraCobraInstantaneo } from "@/lib/billing-calculator";
 import { exigeCodigoUcAntigo, normalizeCodigoUc } from "@/lib/uc-codigo";
 import { comparaDocumentos, formatCpfCnpjComRotulo } from "@/lib/documento";
 
@@ -145,6 +146,11 @@ export const REGRAS_REMUNERACAO: { value: string; label: string; calcula: boolea
   {
     value: "DESC_COMPENSADA_INSTANTEO",
     label: "Desconto sobre Compensada + Instantâneo",
+    calcula: true,
+  },
+  {
+    value: "FAT_UNICA_COMPENSADA_INSTANTEO",
+    label: "Fatura Única Compensada + Instantâneo (com a conta da RGE)",
     calcula: true,
   },
   {
@@ -347,9 +353,9 @@ export function UCForm({
       ...form,
       percentCompensado: percentInputToDb(form.percentCompensado),
       percentBandeira: percentInputToDb(form.percentBandeira),
-      // Só faz sentido na DESC_COMPENSADA_INSTANTEO; nas outras regras zera.
+      // Só faz sentido nas regras que cobram o instantâneo; nas outras regras zera.
       percentInstantaneo:
-        form.regraRemuneracao === "DESC_COMPENSADA_INSTANTEO"
+        regraCobraInstantaneo(form.regraRemuneracao)
           ? percentInputToDb(form.percentInstantaneo)
           : "",
     });
@@ -795,7 +801,7 @@ export function UCForm({
           </div>
           <div className="space-y-2">
             <Label htmlFor="percentCompensado">
-              {form.regraRemuneracao === "DESC_COMPENSADA_INSTANTEO"
+              {regraCobraInstantaneo(form.regraRemuneracao)
                 ? "% cobrado do cliente sobre o Compensado"
                 : "% cobrado do cliente (compensado)"}
             </Label>
@@ -837,7 +843,7 @@ export function UCForm({
             </div>
             <DescontoEquivalente valor={form.percentBandeira} />
           </div>
-          {form.regraRemuneracao === "DESC_COMPENSADA_INSTANTEO" && (
+          {regraCobraInstantaneo(form.regraRemuneracao) && (
             <div className="space-y-2">
               <Label htmlFor="percentInstantaneo">% cobrado do cliente sobre o Instantâneo</Label>
               <div className="relative">
