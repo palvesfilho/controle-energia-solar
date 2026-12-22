@@ -157,16 +157,16 @@ async function syncOne(alvo: SyncAlvo): Promise<SyncResultItem> {
         sourceUrl,
       );
 
-      // Fallback: se OCR Infosimples deixou medidor de injeção vazio mas há
-      // injeção fiscal > 0 e PDF salvo, recupera do parser PDF.
+      // O PDF manda nos números; a Infosimples só baixa a fatura.
       const fallback = await enrichBillFromPdfFallback(
         billDataRaw as unknown as Record<string, unknown>,
         billDataRaw.pdfUrl,
+        `/api/files/${tipo === "UC" ? "bills" : "plant-bills"}/${id}/${billDataRaw.anoReferencia}-${String(billDataRaw.mesReferencia).padStart(2, "0")}.pdf`,
       );
       const billData = fallback.enriched as typeof billDataRaw;
       if (fallback.usedFallback || fallback.reason) {
         console.info(
-          `[sync-all] PDF fallback em UC=${codigoUc} ${billData.anoReferencia}-${String(billData.mesReferencia).padStart(2, "0")}: ${describeFallback(fallback)}`,
+          `[sync-all] PDF aplicado em UC=${codigoUc} ${billData.anoReferencia}-${String(billData.mesReferencia).padStart(2, "0")}: ${describeFallback(fallback)}`,
         );
       }
 

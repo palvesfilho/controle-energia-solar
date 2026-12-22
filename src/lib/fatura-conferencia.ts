@@ -63,6 +63,9 @@ export const CAMPOS_CONFERIDOS: CampoConferido[] = [
   { campo: "valorTotal", rotulo: "Total da fatura", tipo: "brl" },
   { campo: "vencimento", rotulo: "Vencimento", tipo: "data" },
   { campo: "consumoKwh", rotulo: "Consumo", tipo: "kwh" },
+  // Sem este campo, "usar PDF" corrigia TE/TUSD e a coluna "Compensada" da UC
+  // (e a base do repasse) continuava vazia — CAROLINE PIENES WEBER 11/2026.
+  { campo: "energiaCompensada", rotulo: "Energia compensada", tipo: "kwh", modulo: true },
   { campo: "injetadaOucTeKwh", rotulo: "Energia injetada TE (kWh)", tipo: "kwh", modulo: true },
   { campo: "injetadaOucTusdKwh", rotulo: "Energia injetada TUSD (kWh)", tipo: "kwh", modulo: true },
   { campo: "injetadaOucTeValor", rotulo: "Energia injetada TE (R$)", tipo: "brl", modulo: true },

@@ -116,11 +116,12 @@ export async function POST(
       const fallback = await enrichBillFromPdfFallback(
         billDataRaw as unknown as Record<string, unknown>,
         billDataRaw.pdfUrl,
+        `/api/files/plant-bills/${id}/${billDataRaw.anoReferencia}-${String(billDataRaw.mesReferencia).padStart(2, "0")}.pdf`,
       );
       const billData = fallback.enriched as typeof billDataRaw;
       if (fallback.usedFallback || fallback.reason) {
         console.info(
-          `[plants/bills/sync] PDF fallback em plant=${id} ${billData.anoReferencia}-${String(billData.mesReferencia).padStart(2, "0")}: ${describeFallback(fallback)}`,
+          `[plants/bills/sync] PDF aplicado em plant=${id} ${billData.anoReferencia}-${String(billData.mesReferencia).padStart(2, "0")}: ${describeFallback(fallback)}`,
         );
       }
 
