@@ -458,7 +458,16 @@ export default function FaturamentoUCMesPage() {
 
   function navigateTo(ano: number, mesNum: number) {
     const novoMes = `${ano}-${String(mesNum).padStart(2, "0")}`;
-    router.push(`/admin/faturamento/unidades-consumidoras/${novoMes}`);
+    // O mês é parte da rota: trocá-lo remonta a tela e zera o estado. A busca e
+    // os funis seguem pela query, que o `useFiltroTabela` relê ao montar. O texto
+    // digitado vem do estado porque a URL pode ainda não ter a última tecla.
+    const query = new URLSearchParams(window.location.search);
+    if (filtro.busca) query.set("q", filtro.busca);
+    else query.delete("q");
+    const qs = query.toString();
+    router.push(
+      `/admin/faturamento/unidades-consumidoras/${novoMes}${qs ? `?${qs}` : ""}`,
+    );
   }
 
   const [rows, setRows] = useState<Row[]>([]);
@@ -495,6 +504,7 @@ export default function FaturamentoUCMesPage() {
       r.consumerUnit.consumer?.name,
     ],
     facetas: FACETAS,
+    sincronizarUrl: true,
   });
 
   const recarregar = async () => {
