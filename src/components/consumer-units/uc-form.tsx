@@ -442,12 +442,16 @@ export function UCForm({
             )}
           </div>
           <div className="space-y-2">
-            <Label htmlFor="cpfCnpj">CPF/CNPJ</Label>
+            <Label htmlFor="cpfCnpj">CPF/CNPJ do titular</Label>
             <Input
               id="cpfCnpj"
               value={form.cpfCnpj}
               onChange={(e) => update("cpfCnpj", e.target.value)}
             />
+            <p className="text-xs text-muted-foreground">
+              Vai no boleto se o consumidor vinculado estiver sem documento. Para
+              baixar a fatura com outro CPF/CNPJ, use o campo de acesso à RGE.
+            </p>
           </div>
           <div className="space-y-2">
             <Label htmlFor="consumerId">Consumidor</Label>

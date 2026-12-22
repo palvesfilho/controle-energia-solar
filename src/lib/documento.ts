@@ -78,6 +78,23 @@ export function isDocumentoValido(doc: string | null | undefined): boolean {
 }
 
 /**
+ * Lê o "CPF/CNPJ de acesso à RGE" digitado na credencial. Vazio vira `null`
+ * (o sistema volta a descobrir sozinho); comprimento errado é recusado, porque
+ * o portal responderia 612 e a consulta seria gasta à toa.
+ */
+export function lerDocumentoAcesso(
+  valor: unknown,
+): { valor: string | null; erro?: undefined } | { valor?: undefined; erro: string } {
+  const bruto = typeof valor === "string" ? valor.trim() : "";
+  if (!bruto) return { valor: null };
+  const d = repoeZerosAEsquerda(bruto);
+  if (d.length !== 11 && d.length !== 14) {
+    return { erro: "CPF/CNPJ de acesso à RGE inválido: informe 11 dígitos (CPF) ou 14 (CNPJ)" };
+  }
+  return { valor: d };
+}
+
+/**
  * CPF -> 011.235.190-56 · CNPJ -> 57.485.803/0001-09
  *
  * Devolve `fallback` quando não há documento, e o valor CRU (só com espaços

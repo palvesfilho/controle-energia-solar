@@ -21,8 +21,10 @@ import {
   EyeOff,
   Lock,
   Copy,
+  IdCard,
 } from "lucide-react";
 import { formatCodigoUc } from "@/lib/uc-codigo";
+import { formatCpfCnpj } from "@/lib/documento";
 
 interface Credential {
   id: string;
@@ -32,6 +34,7 @@ interface Credential {
   ultimaSync: string | null;
   statusSync: string | null;
   erroSync: string | null;
+  documentoAcesso: string | null;
   active: boolean;
   hasSenha: boolean;
 }
@@ -62,6 +65,8 @@ export function PlantCredentialsForm({
   const [instalacao, setInstalacao] = useState(formatCodigoUc(defaultInstalacao) ?? "");
   // Só exibição: a API deriva do cadastro da usina e devolve pronta.
   const [distribuidora, setDistribuidora] = useState("");
+  // Perfil que abre esta conta no portal. Só para baixar fatura, não vai no boleto.
+  const [documentoAcesso, setDocumentoAcesso] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   // Senha salva, buscada só quando o operador clica no olho.
   const [senhaSalva, setSenhaSalva] = useState<string | null>(null);
@@ -81,6 +86,7 @@ export function PlantCredentialsForm({
       setEmailCpfl(data.emailCpfl);
       setInstalacao(formatCodigoUc(data.instalacao));
       setDistribuidora(data.distribuidora);
+      setDocumentoAcesso(formatCpfCnpj(data.documentoAcesso, ""));
     } else {
       setCredential(null);
       setShowForm(true);
@@ -147,6 +153,11 @@ export function PlantCredentialsForm({
 
     const body: Record<string, string> = { emailCpfl, instalacao };
     if (senhaCpfl) body.senhaCpfl = senhaCpfl;
+    // Só manda se o operador mexeu: o sync pode ter gravado um novo enquanto o
+    // formulário estava aberto.
+    if (documentoAcesso.trim() !== formatCpfCnpj(credential?.documentoAcesso, "")) {
+      body.documentoAcesso = documentoAcesso;
+    }
 
     const res = await fetch(`/api/plants/${plantId}/credentials`, {
       method: "POST",
@@ -213,6 +224,7 @@ export function PlantCredentialsForm({
     setShowPassword(false);
     setInstalacao(defaultInstalacao ?? "");
     setDistribuidora("");
+    setDocumentoAcesso("");
     setShowForm(true);
     setDeleting(false);
   }
@@ -313,6 +325,16 @@ export function PlantCredentialsForm({
                     {/* Vem do cadastro da usina — não se escolhe aqui. */}
                     <p className="text-sm font-medium">{credential.distribuidora}</p>
                   </div>
+                </div>
+              </div>
+              <Separator />
+              <div className="flex items-start gap-3">
+                <IdCard className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs text-muted-foreground">CPF/CNPJ de acesso à RGE</p>
+                  <p className="text-sm font-medium">
+                    {formatCpfCnpj(credential.documentoAcesso, "Automático (usa o do titular)")}
+                  </p>
                 </div>
               </div>
               {credential.ultimaSync && (
@@ -428,6 +450,19 @@ export function PlantCredentialsForm({
                   required
                 />
               </div>
+              <div className="space-y-2">
+                <Label htmlFor="documentoAcesso">CPF/CNPJ de acesso à RGE</Label>
+                <Input
+                  id="documentoAcesso"
+                  autoComplete="off"
+                  value={documentoAcesso}
+                  onChange={(e) => setDocumentoAcesso(e.target.value)}
+                  placeholder="Deixe vazio para o sistema descobrir"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Usado só para baixar a fatura no portal. Não vai no boleto.
+                </p>
+              </div>
             </div>
             {/* A concessionária não é perguntada aqui: é sempre a do cadastro da
                 usina. Perguntar duas vezes deixava os dois valores discordarem. */}
@@ -444,6 +479,7 @@ export function PlantCredentialsForm({
                   variant="outline"
                   onClick={() => {
                     setSenhaCpfl("");
+                    setDocumentoAcesso(formatCpfCnpj(credential.documentoAcesso, ""));
                     setShowPassword(false);
                     setShowForm(false);
                   }}

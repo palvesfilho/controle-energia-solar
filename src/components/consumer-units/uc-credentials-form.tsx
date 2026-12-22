@@ -8,8 +8,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { toast } from "sonner";
-import { AlertTriangle, KeyRound, RefreshCw, Trash2, Mail, Hash, Building2, Clock, Pencil, Eye, EyeOff, Lock, Copy } from "lucide-react";
+import { AlertTriangle, KeyRound, RefreshCw, Trash2, Mail, Hash, Building2, Clock, Pencil, Eye, EyeOff, Lock, Copy, IdCard } from "lucide-react";
 import { formatCodigoUc } from "@/lib/uc-codigo";
+import { formatCpfCnpj } from "@/lib/documento";
 import { acessoPendente, prazoBR } from "@/lib/uc-acesso-prazo";
 
 interface Credential {
@@ -20,6 +21,7 @@ interface Credential {
   ultimaSync: string | null;
   statusSync: string | null;
   erroSync: string | null;
+  documentoAcesso: string | null;
   active: boolean;
   hasSenha: boolean;
 }
@@ -46,6 +48,8 @@ export function UcCredentialsForm({ consumerUnitId, defaultInstalacao, onSyncCom
   const [instalacao, setInstalacao] = useState(formatCodigoUc(defaultInstalacao) ?? "");
   // Só exibição: a API deriva do cadastro da UC e devolve pronta.
   const [distribuidora, setDistribuidora] = useState("");
+  // Perfil que abre esta conta no portal. Só para baixar fatura, não vai no boleto.
+  const [documentoAcesso, setDocumentoAcesso] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   // Senha salva, buscada só quando o operador clica no olho.
   const [senhaSalva, setSenhaSalva] = useState<string | null>(null);
@@ -64,6 +68,7 @@ export function UcCredentialsForm({ consumerUnitId, defaultInstalacao, onSyncCom
       setEmailCpfl(data.emailCpfl);
       setInstalacao(formatCodigoUc(data.instalacao));
       setDistribuidora(data.distribuidora);
+      setDocumentoAcesso(formatCpfCnpj(data.documentoAcesso, ""));
     } else {
       setCredential(null);
       setShowForm(true);
@@ -130,6 +135,11 @@ export function UcCredentialsForm({ consumerUnitId, defaultInstalacao, onSyncCom
 
     const body: Record<string, string> = { emailCpfl, instalacao };
     if (senhaCpfl) body.senhaCpfl = senhaCpfl;
+    // Só manda se o operador mexeu: o sync pode ter gravado um novo enquanto o
+    // formulário estava aberto.
+    if (documentoAcesso.trim() !== formatCpfCnpj(credential?.documentoAcesso, "")) {
+      body.documentoAcesso = documentoAcesso;
+    }
 
     const res = await fetch(`/api/consumer-units/${consumerUnitId}/credentials`, {
       method: "POST",
@@ -203,6 +213,7 @@ export function UcCredentialsForm({ consumerUnitId, defaultInstalacao, onSyncCom
     setShowPassword(false);
     setInstalacao(defaultInstalacao ?? "");
     setDistribuidora("");
+    setDocumentoAcesso("");
     setShowForm(true);
     setDeleting(false);
   }
@@ -324,6 +335,16 @@ export function UcCredentialsForm({ consumerUnitId, defaultInstalacao, onSyncCom
                     {/* Vem do cadastro da UC — não se escolhe aqui. */}
                     <p className="text-sm font-medium">{credential.distribuidora}</p>
                   </div>
+                </div>
+              </div>
+              <Separator />
+              <div className="flex items-start gap-3">
+                <IdCard className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs text-muted-foreground">CPF/CNPJ de acesso à RGE</p>
+                  <p className="text-sm font-medium">
+                    {formatCpfCnpj(credential.documentoAcesso, "Automático (usa o do titular)")}
+                  </p>
                 </div>
               </div>
               {credential.ultimaSync && (
@@ -456,6 +477,19 @@ export function UcCredentialsForm({ consumerUnitId, defaultInstalacao, onSyncCom
                   required
                 />
               </div>
+              <div className="space-y-2">
+                <Label htmlFor="documentoAcesso">CPF/CNPJ de acesso à RGE</Label>
+                <Input
+                  id="documentoAcesso"
+                  autoComplete="off"
+                  value={documentoAcesso}
+                  onChange={(e) => setDocumentoAcesso(e.target.value)}
+                  placeholder="Deixe vazio para o sistema descobrir"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Usado só para baixar a fatura no portal. Não vai no boleto.
+                </p>
+              </div>
             </div>
             {/* A concessionária não é perguntada aqui: é sempre a do cadastro da
                 UC. Perguntar duas vezes deixava os dois valores discordarem. */}
@@ -472,6 +506,7 @@ export function UcCredentialsForm({ consumerUnitId, defaultInstalacao, onSyncCom
                   variant="outline"
                   onClick={() => {
                     setSenhaCpfl("");
+                    setDocumentoAcesso(formatCpfCnpj(credential.documentoAcesso, ""));
                     setShowPassword(false);
                     setShowForm(false);
                   }}

@@ -6,6 +6,7 @@ import { isAdminRole } from "@/lib/roles";
 import { encrypt } from "@/lib/crypto";
 import { normalizeCodigoUc } from "@/lib/uc-codigo";
 import { normalizeConcessionaria } from "@/lib/concessionarias";
+import { lerDocumentoAcesso } from "@/lib/documento";
 import {
   propagarCredencialParaBeneficiarias,
   resumoPropagacao,
@@ -59,6 +60,7 @@ export async function GET(
     ultimaSync: credential.ultimaSync,
     statusSync: credential.statusSync,
     erroSync: credential.erroSync,
+    documentoAcesso: credential.documentoAcesso,
     active: credential.active,
     hasSenha: true,
     createdAt: credential.createdAt,
@@ -96,6 +98,14 @@ export async function POST(
     );
   }
 
+  // Documento do PERFIL no portal — só para baixar a fatura; nunca vai no boleto.
+  // Ausente no body = não mexer (o sync pode ter acabado de aprender um).
+  const acesso =
+    body.documentoAcesso === undefined ? null : lerDocumentoAcesso(body.documentoAcesso);
+  if (acesso?.erro) {
+    return NextResponse.json({ error: acesso.erro }, { status: 400 });
+  }
+
   const existing = await prisma.cpflCredential.findUnique({
     where: { consumerUnitId: id },
   });
@@ -107,6 +117,7 @@ export async function POST(
       distribuidora,
     };
     if (senhaCpfl) data.senhaCpfl = encrypt(senhaCpfl);
+    if (acesso) data.documentoAcesso = acesso.valor;
 
     const updated = await prisma.cpflCredential.update({
       where: { consumerUnitId: id },
@@ -142,6 +153,7 @@ export async function POST(
       senhaCpfl: encrypt(senhaCpfl),
       instalacao,
       distribuidora,
+      documentoAcesso: acesso?.valor ?? null,
       statusSync: "PENDING",
     },
   });
