@@ -20,6 +20,7 @@ import {
   cobrancaTravadaPorConferencia,
 } from "@/lib/fatura-conferencia";
 import { avaliarContato, contatoDaUc } from "@/lib/uc-trava-contato";
+import { divisaoDaCobranca } from "@/lib/divisao-instantaneo-servidor";
 import { bloqueioDaCobranca, mensagemBloqueio } from "@/lib/cobranca-bloqueio";
 
 interface RouteCtx {
@@ -72,6 +73,9 @@ export async function POST(_req: NextRequest, ctx: RouteCtx) {
   if (!travaContato.liberado) {
     return NextResponse.json({ error: travaContato.motivo }, { status: 409 });
   }
+  // 🔒 DIVISÃO DO INSTANTÂNEO — sem os kWh do mês não há valor a validar.
+  const divisao = await divisaoDaCobranca(id);
+  if (divisao?.erro) return NextResponse.json({ error: divisao.erro }, { status: 409 });
   const updated = await prisma.consumerUnitBilling.update({
     where: { id },
     data: {

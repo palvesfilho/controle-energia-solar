@@ -6,6 +6,8 @@ import { loadDemonstrativoFaturaData } from "@/lib/demonstrativo-fatura";
 import { DemonstrativoFaturaPdf } from "@/components/billing/demonstrativo-fatura-pdf";
 import { renderToBuffer } from "@react-pdf/renderer";
 import { prisma } from "@/lib/prisma";
+import { divisaoDaCobranca } from "@/lib/divisao-instantaneo-servidor";
+import { gerarESalvarDemonstrativoPagador } from "@/lib/demonstrativo-pdf";
 import { nomeArquivoCobranca } from "@/lib/nome-arquivo-cobranca";
 
 export const runtime = "nodejs";
@@ -21,6 +23,21 @@ export async function GET(req: NextRequest, ctx: RouteCtx) {
   }
 
   const { id } = await ctx.params;
+  // `?pagador=1` = o PDF da outra pessoa de uma cobrança dividida.
+  if (req.nextUrl.searchParams.get("pagador") === "1") {
+    if (!(await divisaoDaCobranca(id))?.divisao?.valorPagador) {
+      return NextResponse.json({ error: "Esta cobrança não tem parte de outra pessoa" }, { status: 404 });
+    }
+    const pdf = await gerarESalvarDemonstrativoPagador(id, { salvar: false });
+    return new NextResponse(new Uint8Array(pdf.buffer), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/pdf",
+        "Content-Disposition": `inline; filename="${pdf.nomeArquivo}"`,
+        "Cache-Control": "no-store",
+      },
+    });
+  }
   const data = await loadDemonstrativoFaturaData(id);
   if (!data) {
     return NextResponse.json({ error: "Cobrança não encontrada" }, { status: 404 });

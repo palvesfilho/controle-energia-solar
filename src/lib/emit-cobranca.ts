@@ -24,6 +24,8 @@ import {
   mensagemBloqueio,
 } from "@/lib/cobranca-bloqueio";
 import { SKIP_VALOR_DESATUALIZADO, travaValorDesatualizado } from "@/lib/cobranca-recalculo";
+import { SKIP_DIVISAO } from "@/lib/divisao-instantaneo";
+import { divisaoDaCobranca } from "@/lib/divisao-instantaneo-servidor";
 import { prisma } from "@/lib/prisma";
 import { emitBillingToAsaas, type EmitBillingOptions } from "@/lib/billing-asaas";
 import { gerarESalvarDemonstrativo } from "@/lib/demonstrativo-pdf";
@@ -146,6 +148,10 @@ export async function emitirCobrancaComDemonstrativo(
     };
   }
 
+  // 🔒 PARTE DO INSTANTÂNEO PAGA POR OUTRA PESSOA — mesmo motivo de repetir.
+  const divisao = await divisaoDaCobranca(billingId);
+  if (divisao?.erro) return { ok: false, billingId, skipped: SKIP_DIVISAO, error: divisao.erro };
+
   // 2) Emite no Asaas. `notificar: false` porque quem avisa é este pipeline,
   //    lá embaixo, com o PDF em mãos.
   const asaasResult = await emitBillingToAsaas(billingId, {
@@ -190,7 +196,7 @@ export async function emitirCobrancaComDemonstrativo(
     asaasInvoiceUrl: asaasResult.asaasInvoiceUrl ?? null,
     demonstrativoUrl,
     emailEnviado: notificacao?.email.status === "enviado",
-    emailErro: notificacao?.email.erro ?? null,
+    emailErro: notificacao?.email.erro ?? notificacao?.emailOutroPagador?.erro ?? null,
     whatsappEnviado: notificacao?.whatsapp.status === "enviado",
     whatsappErro: notificacao?.whatsapp.erro ?? null,
     notificacao,

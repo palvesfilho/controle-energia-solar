@@ -388,7 +388,8 @@ export default function CobrancaUCDetalhePage() {
                 >
                   <div className="flex items-center justify-between">
                     <strong>
-                      Cobrança parcelada — {pagas}/{installments.length} pagas
+                      {installments.some((it) => it.pagador) ? "Cobrança dividida" : "Cobrança parcelada"} —{" "}
+                      {pagas}/{installments.length} pagas
                     </strong>
                     <div className="flex items-center gap-2">
                       {data.asaasSyncedAt && (
@@ -419,7 +420,9 @@ export default function CobrancaUCDetalhePage() {
                     <tbody>
                       {installments.map((it: BillingInstallment, i: number) => (
                         <tr key={i} className="border-b last:border-0">
-                          <td className="py-1.5">{i + 1}</td>
+                          <td className="py-1.5">
+                            {installments.some((x) => x.pagador) ? it.pagador?.nome ?? "Titular" : i + 1}
+                          </td>
                           <td className="py-1.5">
                             {it.dueDate.split("-").reverse().join("/")}
                           </td>

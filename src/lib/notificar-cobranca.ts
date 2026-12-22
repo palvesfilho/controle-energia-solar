@@ -21,7 +21,8 @@
  * por deploy.
  */
 import { prisma } from "@/lib/prisma";
-import { parseInstallments } from "@/lib/billing-installments";
+import { parseInstallments, serializeInstallments, type PagadorDaParcela } from "@/lib/billing-installments";
+import { parcelaDoPagador, parcelaDoTitular } from "@/lib/divisao-instantaneo";
 import { linkPublicoDaFatura } from "@/lib/fatura-publica";
 import {
   textosDeCobranca,
@@ -33,7 +34,7 @@ import { enviarEmail, emailConfigurado } from "@/lib/email-transport";
 import { getBotaoEmail, resolverBotaoEmail, type BotaoEmail } from "@/lib/cobranca-botao";
 import { resumoEconomiaDaCobranca } from "@/lib/resumo-economia";
 import { enviarTextoWhatsapp, uazapiConfigurado } from "@/lib/whatsapp-uazapi";
-import { gerarESalvarDemonstrativo } from "@/lib/demonstrativo-pdf";
+import { gerarESalvarDemonstrativo, gerarESalvarDemonstrativoPagador } from "@/lib/demonstrativo-pdf";
 import { montarContato, formatarTelefone, type ContatoUc } from "@/lib/uc-trava-contato";
 import {
   assuntoEmailCobranca,
@@ -127,6 +128,8 @@ export interface ResultadoNotificacao {
   modo: ModoNotificacao;
   email: ResultadoCanal;
   whatsapp: ResultadoCanal;
+  /** Cobrança dividida: o email da outra pessoa, com o boleto dela. */
+  emailOutroPagador?: ResultadoCanal;
 }
 
 export interface NotificarOpcoes {
@@ -140,6 +143,8 @@ export interface NotificarOpcoes {
    * dele nunca pode acordar o WhatsApp.
    */
   canais?: CanalNotificacao[];
+  /** Pula quem já recebeu — o lote repete a cobrança dividida só para quem faltou. */
+  soPendentes?: boolean;
 }
 
 const desligado = (): ResultadoCanal => ({
@@ -176,7 +181,7 @@ function linkDePagamento(billing: {
   }
   if (billing.asaasInvoiceUrl) return billing.asaasInvoiceUrl;
   const parcelas = parseInstallments(billing.installments);
-  return parcelas?.find((p) => p.asaasInvoiceUrl)?.asaasInvoiceUrl ?? null;
+  return parcelas?.find((p) => !p.pagador && p.asaasInvoiceUrl)?.asaasInvoiceUrl ?? null;
 }
 
 export async function notificarCobranca(
@@ -214,11 +219,17 @@ export async function notificarCobranca(
 
   const uc = billing.consumerUnit;
   const contato = montarContato(uc.id, uc.consumer);
+  const viva = billing.status !== "CANCELADO";
+  const parteTitular = viva ? parcelaDoTitular(billing.installments) : null;
+  const partePagador = viva ? parcelaDoPagador(billing.installments) : null;
+  // Quem já pagou a sua parte não recebe "sua fatura chegou" num reenvio.
+  const titularFora = !!parteTitular && (!!parteTitular.pagoEm || (!!opcoes.soPendentes && !!billing.emailEnviadoEm));
   const dados: DadosCobranca = {
     clienteNome: uc.consumer?.name ?? uc.nome,
     mes: billing.mes,
     ano: billing.ano,
-    valor: billing.valorCobranca ?? 0,
+    // Dividida: o titular é avisado só da parte dele.
+    valor: parteTitular?.valor ?? billing.valorCobranca ?? 0,
     vencimento: billing.dataVencimento,
     linkPagamento: linkDePagamento(billing),
     // Custo sem/com desconto e economia — os números do PDF anexado.
@@ -236,7 +247,7 @@ export async function notificarCobranca(
   // 🧪 Pagador na exceção de teste: quem manda o email é o Asaas.
   const docPagador =
     uc.consumer?.cpfCnpj || uc.consumer?.document || uc.cpfCnpj || null;
-  const email = modoEmail === "off"
+  const email = modoEmail === "off" || titularFora
     ? desligado()
     : asaasNotificaDocumento(docPagador)
     ? {
@@ -246,7 +257,6 @@ export async function notificarCobranca(
         aviso: "email enviado pelo Asaas (ASAAS_NOTIFICAR_TESTE)",
       }
     : await notificarPorEmail(
-        billingId,
         dados,
         contato,
         modoEmail,
@@ -256,38 +266,91 @@ export async function notificarCobranca(
         // O botão (mostrar, texto, o que abre) vem de Personalizações → Textos
         // de cobrança. Ver lib/cobranca-botao.ts.
         await resolverBotaoEmail(await getBotaoEmail(), billing, dados.linkPagamento),
+        {
+          gravar: (d) => gravarEmail(billingId, d),
+          gerarPdf: () => gerarESalvarDemonstrativo(billingId),
+        },
       );
   const whatsapp =
-    modoWhatsapp === "off"
+    modoWhatsapp === "off" || titularFora
       ? desligado()
       : await notificarPorWhatsapp(billingId, dados, contato, modoWhatsapp, textos.FATURA, encargos);
+
+  // A OUTRA PESSOA da cobrança dividida — só email, com o boleto e o PDF dela.
+  let emailOutroPagador: ResultadoCanal | undefined;
+  const outro = partePagador?.pagador;
+  if (partePagador && outro) {
+    const fora = !!partePagador.pagoEm || (!!opcoes.soPendentes && !!outro.emailEnviadoEm);
+    if (modoEmail === "off" || fora || asaasNotificaDocumento(outro.cpfCnpj)) {
+      emailOutroPagador = desligado();
+    } else {
+      const link = process.env.APP_BASE_URL ? linkPublicoDaFatura(outro.token) : partePagador.asaasInvoiceUrl;
+      emailOutroPagador = await notificarPorEmail(
+        {
+          clienteNome: outro.nome,
+          mes: billing.mes,
+          ano: billing.ano,
+          valor: partePagador.valor,
+          vencimento: new Date(`${partePagador.dueDate}T12:00:00.000Z`),
+          linkPagamento: link,
+          resumo: null,
+          codigoUc: uc.codigoUc,
+        },
+        { emails: [outro.email] },
+        modoEmail,
+        // O PDF que veio do caller é o do titular.
+        {},
+        textos.FATURA,
+        encargos,
+        await resolverBotaoEmail(
+          await getBotaoEmail(),
+          {
+            tokenPublico: outro.token,
+            asaasChargeId: partePagador.asaasChargeId,
+            asaasInvoiceUrl: partePagador.asaasInvoiceUrl,
+            installments: null,
+          },
+          link,
+        ),
+        {
+          gravar: (d) => gravarEmailPagador(billingId, outro.token, d),
+          gerarPdf: () => gerarESalvarDemonstrativoPagador(billingId),
+        },
+      );
+    }
+  }
 
   if (modoEmail === "simulacao" || modoWhatsapp === "simulacao") {
     console.log(
       `[notificar-cobranca][SIMULAÇÃO] billing=${billingId} uc=${uc.codigoUc} ` +
         `email→${email.destino ?? "—"} (${email.status}) ` +
-        `whatsapp→${whatsapp.destino ?? "—"} (${whatsapp.status})`,
+        `whatsapp→${whatsapp.destino ?? "—"} (${whatsapp.status})` +
+        (emailOutroPagador ? ` outro pagador→${emailOutroPagador.destino ?? "—"} (${emailOutroPagador.status})` : ""),
     );
   }
 
-  return { billingId, modo, email, whatsapp };
+  return { billingId, modo, email, whatsapp, ...(emailOutroPagador ? { emailOutroPagador } : {}) };
 }
 
 // ------------------------------------------------------------------- Email
 
 async function notificarPorEmail(
-  billingId: string,
   dados: DadosCobranca,
-  contato: ContatoUc,
+  contato: Pick<ContatoUc, "emails">,
   modo: ModoNotificacao,
   opcoes: NotificarOpcoes,
   texto: TextoEstagio,
   encargos: EncargosCobranca,
   botao: BotaoEmail | null,
+  /** Onde gravar o resultado e qual PDF anexar — mudam entre o titular e a outra pessoa. */
+  alvo: {
+    gravar: (d: GravacaoEmail) => Promise<void>;
+    gerarPdf: () => Promise<{ buffer: Buffer; nomeArquivo: string }>;
+  },
 ): Promise<ResultadoCanal> {
   if (contato.emails.length === 0) {
     const erro = "Cliente sem email cadastrado";
-    if (modo === "real") await gravarEmail(billingId, { erro });
+    if (modo === "real") await alvo.gravar({ erro });
     return { status: "sem_destino", destino: null, erro };
   }
 
@@ -295,7 +358,7 @@ async function notificarPorEmail(
   const cfg = emailConfigurado();
   if (!cfg.ok) {
     const erro = `Email não configurado: ${cfg.motivo}`;
-    if (modo === "real") await gravarEmail(billingId, { erro });
+    if (modo === "real") await alvo.gravar({ erro });
     return { status: "erro", destino, erro };
   }
 
@@ -322,7 +385,7 @@ async function notificarPorEmail(
   let avisoPdf: string | undefined;
   if (!pdf) {
     try {
-      const g = await gerarESalvarDemonstrativo(billingId);
+      const g = await alvo.gerarPdf();
       pdf = { buffer: g.buffer, nomeArquivo: g.nomeArquivo };
     } catch (err) {
       avisoPdf = `enviado SEM o demonstrativo anexado: ${
@@ -348,7 +411,7 @@ async function notificarPorEmail(
           ]
         : undefined,
     });
-    await gravarEmail(billingId, {
+    await alvo.gravar({
       enviadoEm: new Date(),
       destinatarios: r.destinatarios.join("; "),
       // Ressalva do anexo fica gravada JUNTO com o "enviado": os dois campos
@@ -358,15 +421,49 @@ async function notificarPorEmail(
     return { status: "enviado", destino, erro: null, aviso: avisoPdf };
   } catch (err) {
     const erro = err instanceof Error ? err.message : String(err);
-    await gravarEmail(billingId, { erro });
+    await alvo.gravar({ erro });
     return { status: "erro", destino, erro };
   }
 }
 
-async function gravarEmail(
-  billingId: string,
-  d: { enviadoEm?: Date; destinatarios?: string; erro: string | null },
-) {
+interface GravacaoEmail {
+  enviadoEm?: Date;
+  destinatarios?: string;
+  erro: string | null;
+}
+
+/**
+ * Resultado do email da outra pessoa, dentro da parcela dela. Relê e só grava se
+ * ninguém mexeu no JSON no meio: o webhook grava o pagamento no mesmo campo, e
+ * sobrescrever apagaria um "pago".
+ */
+async function gravarEmailPagador(billingId: string, token: string, d: GravacaoEmail) {
+  for (let tentativa = 0; tentativa < 3; tentativa++) {
+    const b = await prisma.consumerUnitBilling.findUnique({
+      where: { id: billingId },
+      select: { installments: true },
+    });
+    const itens = parseInstallments(b?.installments ?? null);
+    if (!b || !itens) return;
+    const novos = itens.map((i) => {
+      if (i.pagador?.token !== token) return i;
+      const pagador: PagadorDaParcela = {
+        ...i.pagador,
+        emailEnviadoEm: d.enviadoEm?.toISOString() ?? i.pagador.emailEnviadoEm,
+        emailErro: d.erro,
+      };
+      return { ...i, pagador };
+    });
+    const r = await prisma.consumerUnitBilling.updateMany({
+      where: { id: billingId, installments: b.installments },
+      data: { installments: serializeInstallments(novos) },
+    });
+    if (r.count > 0) return;
+  }
+  console.error(`[notificar-cobranca] não gravou o email da outra pessoa do billing ${billingId}`);
+}
+
+async function gravarEmail(billingId: string, d: GravacaoEmail) {
   await prisma.consumerUnitBilling.update({
     where: { id: billingId },
     data: {

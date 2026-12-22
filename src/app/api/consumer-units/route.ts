@@ -2,6 +2,7 @@
 import { getServerSession } from "@/lib/auth-compat";
 import { authOptions } from "@/lib/auth-options";
 import { prisma } from "@/lib/prisma";
+import { lerPagadorInstantaneo } from "@/lib/divisao-instantaneo";
 import { isAdminRole } from "@/lib/roles";
 import { normalizeCodigoUc, whereCodigoUc } from "@/lib/uc-codigo";
 import { encrypt } from "@/lib/crypto";
@@ -159,8 +160,14 @@ export async function POST(req: NextRequest) {
       ? body.origem
       : "PADRAO";
 
+  const pagadorInstantaneo = lerPagadorInstantaneo(body, [body.cpfCnpj]);
+  if (pagadorInstantaneo.erro !== null) {
+    return NextResponse.json({ error: pagadorInstantaneo.erro }, { status: 400 });
+  }
+
   const unit = await prisma.consumerUnit.create({
     data: {
+      ...pagadorInstantaneo.campos,
       nome: body.nome,
       codigoUc: codigoUc!,
       codigoUcAntigo,

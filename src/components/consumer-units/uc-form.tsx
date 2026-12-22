@@ -47,6 +47,10 @@ export interface UCFormData {
   percentCompensado: string;
   percentBandeira: string;
   percentInstantaneo: string;
+  instantaneoPagadorNome: string;
+  instantaneoPagadorCpfCnpj: string;
+  instantaneoPagadorEmail: string;
+  instantaneoPagadorTelefone: string;
   regraVencimento: string;
   valorVencimento: string;
   statusContrato: string;
@@ -84,6 +88,10 @@ export const EMPTY_UC_FORM: UCFormData = {
   percentCompensado: "",
   percentBandeira: "",
   percentInstantaneo: "",
+  instantaneoPagadorNome: "",
+  instantaneoPagadorCpfCnpj: "",
+  instantaneoPagadorEmail: "",
+  instantaneoPagadorTelefone: "",
   regraVencimento: "",
   valorVencimento: "",
   statusContrato: "Ativo",
@@ -882,6 +890,30 @@ export function UCForm({
             </div>
           )}
           </>
+          )}
+          {regraCobraInstantaneo(form.regraRemuneracao) && (
+            <fieldset className="md:col-span-2 rounded-md border p-4">
+              <legend className="px-1 text-sm font-medium">Outra pessoa paga parte do instantâneo?</legend>
+              <p className="mb-3 text-xs text-muted-foreground">
+                Preencha para emitir um segundo boleto no CPF/CNPJ dela. A quantidade de kWh é informada todo mês, na lista
+                de cobranças. Deixe tudo vazio se só o titular paga.
+              </p>
+              <div className="grid gap-4 md:grid-cols-2">
+                {(
+                  [
+                    ["instantaneoPagadorNome", "Nome", "text"],
+                    ["instantaneoPagadorCpfCnpj", "CPF/CNPJ", "text"],
+                    ["instantaneoPagadorEmail", "Email", "email"],
+                    ["instantaneoPagadorTelefone", "Telefone (opcional)", "tel"],
+                  ] as const
+                ).map(([campo, rotulo, tipo]) => (
+                  <div key={campo} className="space-y-2">
+                    <Label htmlFor={campo}>{rotulo}</Label>
+                    <Input id={campo} type={tipo} value={form[campo]} onChange={(e) => update(campo, e.target.value)} />
+                  </div>
+                ))}
+              </div>
+            </fieldset>
           )}
           <div className="space-y-2">
             <Label htmlFor="regraVencimento">Regra de Vencimento</Label>

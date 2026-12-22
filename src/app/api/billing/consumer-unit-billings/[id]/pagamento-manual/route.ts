@@ -18,6 +18,7 @@ import { prisma } from "@/lib/prisma";
 import { isAdminRole, isFullAdmin } from "@/lib/roles";
 import { transitionPayablesFromBilling } from "@/lib/investor-payables";
 import { AsaasError, receivePaymentInCash } from "@/lib/asaas";
+import { parcelaDoPagador } from "@/lib/divisao-instantaneo";
 import { isMesEncerradoDoBilling } from "@/lib/mes-encerrado";
 
 const FORMAS_VALIDAS = new Set([
@@ -71,12 +72,24 @@ export async function POST(req: NextRequest, ctx: RouteCtx) {
       asaasChargeId: true,
       asaasStatus: true,
       valorCobranca: true,
+      installments: true,
     },
   });
   if (!billing) {
     return NextResponse.json(
       { error: "Cobrança não encontrada" },
       { status: 404 },
+    );
+  }
+
+  // Dividida: marcar o todo como pago quitaria também a dívida da outra pessoa.
+  if (parcelaDoPagador(billing.installments) && billing.status !== "CANCELADO") {
+    return NextResponse.json(
+      {
+        error:
+          "Cobrança dividida entre dois pagadores: dê a baixa no Asaas, no boleto de quem pagou — o Gestor atualiza sozinho.",
+      },
+      { status: 409 },
     );
   }
 

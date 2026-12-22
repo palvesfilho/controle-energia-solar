@@ -621,6 +621,14 @@ model ConsumerUnit {
   // vinda do gerador de propostas entra como CLIENTE (ver nova/page.tsx).
   // Quem lê isto para decidir caixa é a agenda (task PAGAR_FATURA).
   pagadorFaturaEnergia       String    @default("GESTORA") @map("pagador_fatura_energia")
+
+  // OUTRA PESSOA que paga parte do consumo instantâneo (lib/divisao-instantaneo.ts).
+  // Documento preenchido = divisão ligada. A quantidade de kWh muda todo mês e
+  // mora em ConsumerUnitBilling.instantaneoPagadorKwh.
+  instantaneoPagadorNome     String?   @map("instantaneo_pagador_nome")
+  instantaneoPagadorCpfCnpj  String?   @map("instantaneo_pagador_cpf_cnpj")
+  instantaneoPagadorEmail    String?   @map("instantaneo_pagador_email")
+  instantaneoPagadorTelefone String?   @map("instantaneo_pagador_telefone")
   percentBandeira            Float?    @map("percent_bandeira")
   // % do CONSUMO INSTANTÂNEO (mesma convenção do percentCompensado: fração
   // cobrada). Só a regra DESC_COMPENSADA_INSTANTEO usa — negociação pode ter
@@ -857,6 +865,10 @@ model ConsumerUnitBilling {
   // cobranças Asaas independentes. null = cobrança única (fluxo padrão).
   // Estrutura: [{ dueDate: "YYYY-MM-DD", valor: number, asaasChargeId, asaasInvoiceUrl, asaasStatus, pagoEm: ISO|null }]
   installments String? @map("installments")
+
+  // kWh do consumo instantâneo pagos pela OUTRA pessoa neste mês, digitados pelo
+  // operador. null = ainda não informado (trava a emissão); 0 = não paga nada.
+  instantaneoPagadorKwh Float? @map("instantaneo_pagador_kwh")
 
   // Fatura de energia anexada (PDF distribuidora)
   faturaUrl String?   @map("fatura_url")

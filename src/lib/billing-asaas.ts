@@ -8,6 +8,7 @@ import { prisma } from "@/lib/prisma";
 import {
   AsaasError,
   createPayment,
+  deletePayment,
   getOrCreateCustomer,
   type AsaasBillingType,
 } from "@/lib/asaas";
@@ -19,6 +20,9 @@ import {
   type BillingInstallment,
 } from "@/lib/billing-installments";
 import { fragmentPayablesForInstallments } from "@/lib/investor-payables";
+import { SKIP_DIVISAO } from "@/lib/divisao-instantaneo";
+import { divisaoDaCobranca } from "@/lib/divisao-instantaneo-servidor";
+import { apenasDigitos } from "@/lib/documento";
 import { formatCodigoUc } from "@/lib/uc-codigo";
 import { isOrigemBrasilSolar } from "@/lib/uc-origem";
 import {
@@ -249,6 +253,19 @@ export async function emitBillingToAsaas(
   if (!cpfCnpj) return { billingId, ok: false, skipped: "no_cpf_cnpj" };
   if (asaasNotificaDocumento(cpfCnpj)) asaasDeveNotificar = true;
 
+  // 🔒 PARTE DO INSTANTÂNEO PAGA POR OUTRA PESSOA — sem os kWh do mês a
+  // cobrança não sai (lib/divisao-instantaneo.ts). 0 kWh = boleto único normal.
+  const divisao = await divisaoDaCobranca(billingId);
+  const recusaDivisao = (error: string): EmitResult => ({ billingId, ok: false, skipped: SKIP_DIVISAO, error });
+  if (divisao?.erro) return recusaDivisao(divisao.erro);
+  const parteDoPagador = divisao?.divisao && divisao.divisao.valorPagador > 0 ? divisao.divisao : null;
+  if (parteDoPagador && options.installments && options.installments.length > 1) {
+    return recusaDivisao("Cobrança dividida com outra pessoa não pode ser parcelada");
+  }
+  if (parteDoPagador && apenasDigitos(divisao!.pagador.cpfCnpj) === apenasDigitos(cpfCnpj)) {
+    return recusaDivisao("O CPF/CNPJ da outra pessoa é o mesmo do titular");
+  }
+
   const dueDate = billing.dataVencimento
     ? billing.dataVencimento.toISOString().slice(0, 10)
     : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -275,6 +292,100 @@ export async function emitBillingToAsaas(
       // o cliente receber dois emails no teste de 06/09/2026.
       notificationDisabled: !asaasDeveNotificar,
     });
+
+    // Caminho DIVIDIDO: um boleto do titular e um da outra pessoa.
+    if (parteDoPagador && divisao) {
+      const { pagador } = divisao;
+      const notificarPagador = !notificacaoPropriaAtiva() || asaasNotificaDocumento(pagador.cpfCnpj);
+      // Os dois cadastros antes de qualquer boleto: documento recusado pelo
+      // Asaas para aqui, sem deixar metade da cobrança emitida.
+      const clientePagador = await getOrCreateCustomer({
+        name: pagador.nome,
+        cpfCnpj: pagador.cpfCnpj,
+        email: pagador.email,
+        phone: pagador.telefone,
+        notificationDisabled: !notificarPagador,
+      });
+      const doTitular = await createPayment({
+        customer: customer.id,
+        billingType,
+        value: parteDoPagador.valorTitular,
+        dueDate,
+        description,
+        externalReference: buildInstallmentReference(billing.id, 0),
+        notificationDisabled: asaasDeveNotificar ? !billing.notificarEmail : true,
+        ...encargos,
+      });
+      let doPagador: Awaited<ReturnType<typeof createPayment>>;
+      try {
+        doPagador = await createPayment({
+          customer: clientePagador.id,
+          billingType,
+          value: parteDoPagador.valorPagador,
+          dueDate,
+          description: `Energia solar (${parteDoPagador.kwh.toLocaleString("pt-BR", { maximumFractionDigits: 2 })} kWh de consumo instantâneo) - UC ${formatCodigoUc(uc.codigoUc)} - ${formatMonthYear(billing.mes, billing.ano)}`,
+          externalReference: buildInstallmentReference(billing.id, 1),
+          notificationDisabled: !notificarPagador,
+          ...encargos,
+        });
+      } catch (err) {
+        // Metade da cobrança não pode ficar de pé: desfaz o boleto do titular.
+        const motivo = err instanceof AsaasError ? err.message : String(err);
+        const desfeito = await deletePayment(doTitular.id).then(() => true, () => false);
+        return {
+          billingId,
+          ok: false,
+          error:
+            `O boleto de ${pagador.nome} foi recusado: ${motivo}. ` +
+            (desfeito
+              ? "O boleto do titular foi desfeito — nada ficou emitido."
+              : `⚠️ O boleto do titular (${doTitular.id}) não pôde ser desfeito: apague no Asaas antes de emitir de novo.`),
+        };
+      }
+      const item = (p: typeof doTitular, valor: number): BillingInstallment => ({
+        dueDate,
+        valor,
+        asaasChargeId: p.id,
+        asaasInvoiceUrl: p.invoiceUrl ?? null,
+        asaasStatus: p.status,
+        pagoEm: null,
+      });
+      await prisma.consumerUnitBilling.update({
+        where: { id: billing.id },
+        data: {
+          asaasChargeId: null,
+          asaasInvoiceUrl: null,
+          asaasStatus: "INSTALLMENTS",
+          asaasSyncedAt: new Date(),
+          status: "ENVIADO_ASAAS",
+          emitidaEm: new Date(),
+          ...(billing.dataVencimento ? {} : { dataVencimento: new Date(`${dueDate}T00:00:00.000Z`) }),
+          installments: serializeInstallments([
+            item(doTitular, parteDoPagador.valorTitular),
+            {
+              ...item(doPagador, parteDoPagador.valorPagador),
+              pagador: {
+                ...pagador,
+                kwh: parteDoPagador.kwh,
+                precoKwh: parteDoPagador.precoKwh,
+                percent: parteDoPagador.percent,
+                token: randomUUID(),
+                emailEnviadoEm: null,
+                emailErro: null,
+              },
+            },
+          ]),
+        },
+      });
+      const soma = parteDoPagador.valorTitular + parteDoPagador.valorPagador;
+      await fragmentPayablesForInstallments(billing.id, 2, [
+        parteDoPagador.valorTitular / soma,
+        parteDoPagador.valorPagador / soma,
+      ]).catch((e) => console.error("[emitBillingToAsaas] repasse da cobrança dividida falhou:", e));
+      await garantirTokenPublico(billingId);
+      await avisarCliente(billingId, options);
+      return { billingId, ok: true, asaasStatus: "INSTALLMENTS" };
+    }
 
     // Caminho parcelado: cria N cobranças Asaas independentes.
     if (options.installments && options.installments.length > 1) {

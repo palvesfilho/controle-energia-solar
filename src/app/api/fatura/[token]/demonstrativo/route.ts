@@ -12,7 +12,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { readFromStorage } from "@/lib/file-storage";
-import { gerarESalvarDemonstrativo } from "@/lib/demonstrativo-pdf";
+import { gerarESalvarDemonstrativo, gerarESalvarDemonstrativoPagador } from "@/lib/demonstrativo-pdf";
 import {
   chaveDoDemonstrativo,
   nomeDoDemonstrativo,
@@ -36,7 +36,8 @@ export async function GET(
   // vez de mostrar erro. Quem abriu o link quer o documento, não a explicação.
   if (!arquivo) {
     try {
-      await gerarESalvarDemonstrativo(ctx.billingId);
+      if (ctx.pagador) await gerarESalvarDemonstrativoPagador(ctx.billingId);
+      else await gerarESalvarDemonstrativo(ctx.billingId);
       arquivo = await readFromStorage(chave);
     } catch (err) {
       console.error("[fatura-publica] falha ao gerar demonstrativo sob demanda:", err);

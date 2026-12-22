@@ -13,6 +13,23 @@ export interface BillingInstallment {
   asaasInvoiceUrl: string | null;
   asaasStatus: string | null;
   pagoEm: string | null; // ISO
+  /** Só na cobrança DIVIDIDA: este boleto é da outra pessoa (lib/divisao-instantaneo.ts). */
+  pagador?: PagadorDaParcela;
+}
+
+/** Quem paga este boleto no lugar do titular, com os números travados na emissão. */
+export interface PagadorDaParcela {
+  nome: string;
+  cpfCnpj: string;
+  email: string;
+  telefone: string | null;
+  kwh: number;
+  precoKwh: number;
+  percent: number;
+  /** Chave do link público dela — o do titular é `ConsumerUnitBilling.tokenPublico`. */
+  token: string;
+  emailEnviadoEm: string | null;
+  emailErro: string | null;
 }
 
 export const MAX_INSTALLMENTS = 10;

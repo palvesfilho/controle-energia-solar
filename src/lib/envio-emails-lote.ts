@@ -23,6 +23,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { SEM_UC_BRASIL_SOLAR } from "@/lib/uc-origem";
+import { parcelaDoPagador, parcelaDoTitular } from "@/lib/divisao-instantaneo";
 import { montarContato } from "@/lib/uc-trava-contato";
 import { notificarCobranca } from "@/lib/notificar-cobranca";
 import { formatCodigoUc } from "@/lib/uc-codigo";
@@ -94,7 +95,11 @@ export async function previaEnvioEmails(ano: number, mes: number): Promise<Previ
   for (const b of billings) {
     const emitida = !!b.asaasChargeId || !!b.installments;
     if (!emitida) continue; // ainda não emitida: nem aparece, não é assunto do envio
-    if (b.emailEnviadoEm) {
+    // Dividida: só está avisada quando os DOIS receberam (ou já pagaram).
+    const outro = parcelaDoPagador(b.installments);
+    const faltaOutro = !!outro?.pagador && !outro.pagador.emailEnviadoEm && !outro.pagoEm;
+    const titularOk = !!b.emailEnviadoEm || !!parcelaDoTitular(b.installments)?.pagoEm;
+    if (titularOk && !faltaOutro) {
       jaEnviados++;
       continue;
     }
@@ -110,7 +115,7 @@ export async function previaEnvioEmails(ano: number, mes: number): Promise<Previ
       billingId: b.id,
       uc: formatCodigoUc(b.consumerUnit.codigoUc) ?? b.consumerUnit.codigoUc,
       cliente: b.consumerUnit.consumer?.name ?? b.consumerUnit.nome,
-      emails: contato.emails,
+      emails: [...(titularOk ? [] : contato.emails), ...(faltaOutro ? [outro!.pagador!.email] : [])],
       valor: b.valorCobranca ?? 0,
       vencimento: venc,
       status: b.status,
@@ -172,12 +177,20 @@ export async function enviarEmailsLote(
         const r = await notificarCobranca(item.billingId, {
           canais: ["email"],
           forcarReal: true,
+          soPendentes: true,
         });
-        if (r.email.status === "enviado") {
+        const outroFalhou = r.emailOutroPagador && ["erro", "sem_destino"].includes(r.emailOutroPagador.status);
+        if (outroFalhou) {
+          out.falhas.push({
+            billingId: item.billingId,
+            cliente: item.cliente,
+            erro: `outra pessoa que paga o instantâneo: ${r.emailOutroPagador!.erro}`,
+          });
+        } else if (r.email.status === "enviado" || r.emailOutroPagador?.status === "enviado") {
           out.enviados.push({
             billingId: item.billingId,
             cliente: item.cliente,
-            para: r.email.destino ?? "",
+            para: [r.email.destino, r.emailOutroPagador?.destino].filter(Boolean).join("; "),
           });
         } else {
           out.falhas.push({

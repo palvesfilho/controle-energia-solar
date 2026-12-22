@@ -19,7 +19,8 @@
  * Solar; a conversa com o Asaas é compartilhada em `asaas-cobranca-view.ts`.
  */
 import { prisma } from "@/lib/prisma";
-import { parseInstallments } from "@/lib/billing-installments";
+import { parseInstallments, type PagadorDaParcela } from "@/lib/billing-installments";
+import { parcelaDoPagador, parcelaDoTitular } from "@/lib/divisao-instantaneo";
 import { formatCodigoUc } from "@/lib/uc-codigo";
 import { nomeArquivoCobranca } from "@/lib/nome-arquivo-cobranca";
 import { isOrigemBrasilSolar } from "@/lib/uc-origem";
@@ -44,6 +45,8 @@ export interface FaturaContexto {
   clienteNome: string;
   chargeId: string | null;
   cancelada: boolean;
+  /** Link da OUTRA pessoa de uma cobrança dividida: só vê a parte dela. */
+  pagador: PagadorDaParcela | null;
 }
 
 /**
@@ -58,9 +61,15 @@ export async function resolverFaturaPorToken(
   // varredura de scanner.
   if (!token || token.length < 16) return null;
 
-  const b = await prisma.consumerUnitBilling.findUnique({
-    where: { tokenPublico: token },
+  // Só UUID chega ao segundo filtro: ele procura dentro do JSON das parcelas, e
+  // um `%` vindo da URL casaria com a cobrança de qualquer um.
+  const ehUuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(token);
+  const b = await prisma.consumerUnitBilling.findFirst({
+    where: ehUuid
+      ? { OR: [{ tokenPublico: token }, { installments: { contains: `"token":"${token}"` } }] }
+      : { tokenPublico: token },
     select: {
+      tokenPublico: true,
       id: true,
       ano: true,
       mes: true,
@@ -86,17 +95,37 @@ export async function resolverFaturaPorToken(
   // uma página pública não é lugar de descobrir isso pela primeira vez.
   if (isOrigemBrasilSolar(b.consumerUnit.origem)) return null;
 
+  const cancelada = b.status === "CANCELADO";
+  if (b.tokenPublico !== token) {
+    const dela = parcelaDoPagador(b.installments);
+    if (!dela?.pagador || dela.pagador.token !== token) return null;
+    return {
+      billingId: b.id,
+      consumerUnitId: b.consumerUnitId,
+      ano: b.ano,
+      mes: b.mes,
+      valor: dela.valor,
+      vencimento: new Date(`${dela.dueDate}T00:00:00.000Z`),
+      codigoUc: b.consumerUnit.codigoUc,
+      clienteNome: dela.pagador.nome,
+      chargeId: dela.asaasChargeId,
+      cancelada,
+      pagador: dela.pagador,
+    };
+  }
+
   return {
     billingId: b.id,
     consumerUnitId: b.consumerUnitId,
     ano: b.ano,
     mes: b.mes,
-    valor: b.valorCobranca ?? 0,
+    valor: parcelaDoTitular(b.installments)?.valor ?? b.valorCobranca ?? 0,
     vencimento: b.dataVencimento,
     codigoUc: b.consumerUnit.codigoUc,
     clienteNome: b.consumerUnit.consumer?.name ?? b.consumerUnit.nome,
     chargeId: chargeIdDaCobranca(b),
-    cancelada: b.status === "CANCELADO",
+    cancelada,
+    pagador: null,
   };
 }
 
@@ -111,7 +140,8 @@ function chargeIdDaCobranca(b: {
   installments: string | null;
 }): string | null {
   if (b.asaasChargeId) return b.asaasChargeId;
-  const parcelas = parseInstallments(b.installments);
+  // Dividida: o titular paga o boleto DELE, nunca o da outra pessoa.
+  const parcelas = parseInstallments(b.installments)?.filter((p) => !p.pagador);
   if (!parcelas?.length) return null;
   const emAberto = parcelas.find((p) => !p.pagoEm && p.asaasChargeId);
   return (emAberto ?? parcelas[parcelas.length - 1])?.asaasChargeId ?? null;
@@ -180,8 +210,9 @@ export async function getFaturaView(token: string): Promise<FaturaView | null> {
   const ctx = await resolverFaturaPorToken(token);
   if (!ctx) return null;
 
+  // A outra pessoa não vê consumo, economia nem histórico do titular.
   let resumo: ResumoFatura | null = null;
-  try {
+  if (!ctx.pagador) try {
     const d = await loadDemonstrativoFaturaData(ctx.billingId, { semBoletos: true });
     if (d) {
       const custoSemDesconto = d.resumoDoMes.custoTotalSemDesconto.valor;
@@ -272,9 +303,11 @@ export function chaveDoDemonstrativo(ctx: {
   consumerUnitId: string;
   ano: number;
   mes: number;
+  pagador?: unknown;
 }): string {
   const mes2 = String(ctx.mes).padStart(2, "0");
-  return `demonstrativos/${ctx.consumerUnitId}/${ctx.ano}-${mes2}-demonstrativo.pdf`;
+  const qual = ctx.pagador ? "demonstrativo-instantaneo" : "demonstrativo";
+  return `demonstrativos/${ctx.consumerUnitId}/${ctx.ano}-${mes2}-${qual}.pdf`;
 }
 
 /** Nome do arquivo como o cliente o vê ao baixar — ver `nome-arquivo-cobranca.ts`. */

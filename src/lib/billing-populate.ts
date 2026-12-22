@@ -303,6 +303,8 @@ export async function populateBillingFromBill(
       dataVencimentoManual: true,
       valorCobranca: true,
       valorCobrancaManual: true,
+      installments: true,
+      status: true,
     },
   });
 
@@ -362,7 +364,9 @@ export async function populateBillingFromBill(
     };
   }
 
-  if (existing?.asaasChargeId) {
+  // Parcelada/dividida deixa o `asaasChargeId` null: sem olhar `installments`, um
+  // novo sync da fatura mudaria o valor de uma cobrança com boletos vivos.
+  if (existing?.asaasChargeId || (existing?.installments && existing.status !== "CANCELADO")) {
     return {
       billingId: existing.id,
       skipped: true,

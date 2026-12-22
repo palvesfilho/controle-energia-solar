@@ -8,6 +8,7 @@ import { emitBillingToAsaas } from "@/lib/billing-asaas";
 import { SKIP_SEM_COMPENSACAO } from "@/lib/uc-trava-faturamento";
 import { SKIP_FATURA_DIVERGENTE } from "@/lib/fatura-conferencia";
 import { SKIP_COBRANCA_BLOQUEADA } from "@/lib/cobranca-bloqueio";
+import { SKIP_DIVISAO } from "@/lib/divisao-instantaneo";
 import { SKIP_VALOR_DESATUALIZADO } from "@/lib/cobranca-recalculo";
 import { transitionPayablesFromBilling } from "@/lib/investor-payables";
 import {
@@ -221,6 +222,7 @@ export async function POST(req: NextRequest, ctx: RouteCtx) {
       result.skipped === SKIP_SEM_COMPENSACAO ||
       result.skipped === SKIP_FATURA_DIVERGENTE ||
       result.skipped === SKIP_COBRANCA_BLOQUEADA ||
+      result.skipped === SKIP_DIVISAO ||
       result.skipped === SKIP_VALOR_DESATUALIZADO
         ? 409
         : result.error

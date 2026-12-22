@@ -19,6 +19,7 @@
  * acima nos mesmos meses), por isso NÃO se somam no mesmo mês: um ou outro.
  */
 import { prisma } from "@/lib/prisma";
+import { parcelaDoPagador } from "@/lib/divisao-instantaneo";
 
 export interface AteMesAno {
   ano: number;
@@ -106,6 +107,8 @@ export async function computarAcumulados(
       ano: true,
       mes: true,
       valorEconomia: true,
+      installments: true,
+      status: true,
     },
   });
 
@@ -160,6 +163,9 @@ export async function computarAcumulados(
     if (codigo > ateCodigo) continue;
     if (b.valorEconomia != null && b.valorEconomia > 0) {
       economiaR$ += b.valorEconomia;
+      // O desconto dos kWh pagos pela outra pessoa é economia DELA.
+      const p = b.status === "CANCELADO" ? null : parcelaDoPagador(b.installments);
+      if (p?.pagador) economiaR$ -= p.pagador.kwh * p.pagador.precoKwh - p.valor;
     }
     mesesContados += 1;
     if (codigo < menorCodigo) menorCodigo = codigo;

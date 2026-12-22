@@ -2,6 +2,7 @@
 import { getServerSession } from "@/lib/auth-compat";
 import { authOptions } from "@/lib/auth-options";
 import { prisma } from "@/lib/prisma";
+import { divisoesDoMes } from "@/lib/divisao-instantaneo-servidor";
 import { isAdminRole } from "@/lib/roles";
 import { SEM_UC_BRASIL_SOLAR } from "@/lib/uc-origem";
 import { ucsLiberadasParaFaturar } from "@/lib/uc-trava-faturamento";
@@ -110,9 +111,13 @@ export async function GET(req: NextRequest) {
   const contatos = await contatosDasUcs(units.map((u) => u.id));
   const travaContato = travaContatoAtiva();
 
+  // Cobranças com parte do instantâneo paga por outra pessoa.
+  const divisoes = await divisoesDoMes(ano, mes);
+
   const data = units.map((u) => ({
     consumerUnit: u,
     billing: billingByUc.get(u.id) ?? null,
+    divisao: divisoes.get(billingByUc.get(u.id)?.id ?? "") ?? null,
     status: billingByUc.get(u.id)?.status ?? "PENDENTE",
     faturaDistribuidoraDisponivel: ucsComFatura.has(u.id),
     // PDF da fatura de energia (RGE/CPFL) do mês — o "olho" da coluna Cobrança.

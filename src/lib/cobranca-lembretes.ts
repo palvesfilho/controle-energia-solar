@@ -19,6 +19,7 @@
  * meio não vire reenvio na próxima rodada.
  */
 import { prisma } from "@/lib/prisma";
+import { parcelaDoPagador, parcelaDoTitular } from "@/lib/divisao-instantaneo";
 import { SEM_UC_BRASIL_SOLAR } from "@/lib/uc-origem";
 import { getCadenciaCobranca, type CadenciaCobranca } from "@/lib/app-settings";
 import { textosDeCobranca, getEncargosCobranca } from "@/lib/cobranca-textos";
@@ -38,7 +39,7 @@ import {
 } from "@/lib/cobranca-mensagens";
 
 export type TipoLembrete = "ANTES" | "ATRASO";
-export type CanalLembrete = "EMAIL" | "WHATSAPP";
+export type CanalLembrete = "EMAIL" | "WHATSAPP" | "EMAIL_OUTRO_PAGADOR";
 
 export interface ResultadoLembretes {
   modo: string;
@@ -144,6 +145,9 @@ export async function dispararLembretesDoDia(
     if (!qual) continue;
     base.candidatas++;
 
+    // Dividida: cada um é lembrado só da parte dele, e só se ainda não pagou.
+    const parteTitular = parcelaDoTitular(b.installments);
+    const partePagador = parcelaDoPagador(b.installments);
     const uc = b.consumerUnit;
     const contato = montarContato(uc.id, uc.consumer);
     const dados: DadosLembrete = {
@@ -151,7 +155,7 @@ export async function dispararLembretesDoDia(
       codigoUc: uc.codigoUc,
       mes: b.mes,
       ano: b.ano,
-      valor: b.valorCobranca ?? 0,
+      valor: parteTitular?.valor ?? b.valorCobranca ?? 0,
       vencimento: b.dataVencimento,
       link: b.tokenPublico ? linkPublicoDaFatura(b.tokenPublico) : b.asaasInvoiceUrl,
       tipo: qual.tipo,
@@ -159,6 +163,36 @@ export async function dispararLembretesDoDia(
       // Mesmos números do demonstrativo; vale para email e WhatsApp.
       resumo: await resumoEconomiaDaCobranca(b.id),
     };
+
+    const outro = partePagador?.pagador;
+    if (cadencia.canais.email && partePagador && outro && !partePagador.pagoEm) {
+      const dela: DadosLembrete = {
+        ...dados,
+        clienteNome: outro.nome,
+        valor: partePagador.valor,
+        link: linkPublicoDaFatura(outro.token),
+        resumo: null,
+      };
+      const botao = await resolverBotaoEmail(
+        botaoCfg,
+        {
+          tokenPublico: outro.token,
+          asaasChargeId: partePagador.asaasChargeId,
+          asaasInvoiceUrl: partePagador.asaasInvoiceUrl,
+          installments: null,
+        },
+        dela.link,
+      );
+      await umLembrete(base, b.id, qual, "EMAIL_OUTRO_PAGADOR", outro.email, modo, () =>
+        enviarEmail({
+          to: outro.email,
+          subject: assuntoLembrete(dela, textos, encargos),
+          html: htmlLembrete(dela, textos, encargos, botao),
+          text: textoLembreteEmail(dela, textos, encargos, botao),
+        }).then(() => undefined),
+      );
+    }
+    if (parteTitular?.pagoEm) continue;
 
     if (cadencia.canais.email && contato.emails.length > 0) {
       const botao = await resolverBotaoEmail(botaoCfg, b, dados.link);
@@ -214,7 +248,7 @@ async function umLembrete(
     return;
   }
 
-  const cfg = canal === "EMAIL" ? emailConfigurado() : uazapiConfigurado();
+  const cfg = canal === "WHATSAPP" ? uazapiConfigurado() : emailConfigurado();
   if (!cfg.ok) {
     acc.falhas++;
     acc.detalhes.push(`[não configurado] ${rotulo}`);

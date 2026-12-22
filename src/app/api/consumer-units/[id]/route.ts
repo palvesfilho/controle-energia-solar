@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "@/lib/auth-compat";
 import { authOptions } from "@/lib/auth-options";
 import { prisma } from "@/lib/prisma";
+import { lerPagadorInstantaneo } from "@/lib/divisao-instantaneo";
 import { isAdminRole } from "@/lib/roles";
 import { normalizeCodigoUc } from "@/lib/uc-codigo";
 import {
@@ -75,6 +76,17 @@ export async function PUT(
     }
   }
 
+  // Outra pessoa que paga parte do instantâneo (lib/divisao-instantaneo.ts).
+  let pagadorInstantaneo = {};
+  if (body.instantaneoPagadorCpfCnpj !== undefined) {
+    const titular = existing.consumerId
+      ? await prisma.consumer.findUnique({ where: { id: existing.consumerId }, select: { cpfCnpj: true, document: true } })
+      : null;
+    const lido = lerPagadorInstantaneo(body, [body.cpfCnpj ?? existing.cpfCnpj, titular?.cpfCnpj, titular?.document]);
+    if (lido.erro !== null) return NextResponse.json({ error: lido.erro }, { status: 400 });
+    pagadorInstantaneo = lido.campos;
+  }
+
   const codigoUc = normalizeCodigoUc(body.codigoUc);
   const codigoUcAntigo = normalizeCodigoUc(body.codigoUcAntigo);
 
@@ -94,6 +106,7 @@ export async function PUT(
   await prisma.consumerUnit.update({
     where: { id },
     data: {
+      ...pagadorInstantaneo,
       ...(body.nome !== undefined && { nome: body.nome }),
       ...(codigoUc ? { codigoUc } : {}),
       ...(body.codigoUcAntigo !== undefined && { codigoUcAntigo: codigoUcAntigo || null }),

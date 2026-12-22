@@ -534,6 +534,8 @@ export async function transitionPayablesFromBilling(
 export async function fragmentPayablesForInstallments(
   billingId: string,
   n: number,
+  /** Fração de cada parcela (soma 1). Sem isto, partes iguais. */
+  pesos?: number[],
 ): Promise<{ created: number; updated: number; deleted: number }> {
   const out = { created: 0, updated: 0, deleted: 0 };
   if (n < 1) return out;
@@ -573,18 +575,18 @@ export async function fragmentPayablesForInstallments(
     const totalValorAjuste = group.reduce((acc, p) => acc + p.valorAjuste, 0);
     const totalKwhAjuste = group.reduce((acc, p) => acc + p.kwhCompensadoAjuste, 0);
 
-    const kwhBasePorParcela = totalKwhBase / n;
-    const valorBrutoPorParcela = totalValorBruto / n;
     // Ajuste manual fica concentrado na parcela 0 (não distribui automaticamente
     // — operador deve reaplicar se quiser dividir).
-    const valorLiquidoPorParcela = valorBrutoPorParcela;
 
     // Atualiza/cria parcelaIndex 0..N-1
     for (let i = 0; i < n; i++) {
       const isFirst = i === 0;
+      const peso = pesos?.[i] ?? 1 / n;
+      const kwhBasePorParcela = totalKwhBase * peso;
+      const valorBrutoPorParcela = totalValorBruto * peso;
       const valorAjusteI = isFirst ? totalValorAjuste : 0;
       const kwhAjusteI = isFirst ? totalKwhAjuste : 0;
-      const valorLiquidoI = valorLiquidoPorParcela + valorAjusteI;
+      const valorLiquidoI = valorBrutoPorParcela + valorAjusteI;
 
       const current = group.find((p) => p.parcelaIndex === i);
       if (current) {

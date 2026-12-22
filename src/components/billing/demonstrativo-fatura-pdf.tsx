@@ -17,6 +17,7 @@ import type {
   DemonstrativoFaturaData,
   DemonstrativoFaturaBoleto,
 } from "@/lib/demonstrativo-fatura";
+import type { DemonstrativoPagadorData } from "@/lib/demonstrativo-pagador";
 import { formatCodigoUc } from "@/lib/uc-codigo";
 import { formatCpfCnpj } from "@/lib/documento";
 
@@ -729,6 +730,89 @@ export function DemonstrativoFaturaPdf({ data }: { data: DemonstrativoFaturaData
 
         {/* 13/11/2026 — Paulo: o demonstrativo é de UMA página; o rodapé
             (nome · email · "Demonstrativo UC · mês · emitido") saiu. */}
+      </Page>
+    </Document>
+  );
+}
+
+// ─── Documento da OUTRA PESSOA que paga parte do instantâneo ───
+// Só a parte dela (lib/demonstrativo-pagador.ts): nada do titular aparece aqui.
+export function DemonstrativoPagadorPdf({ data }: { data: DemonstrativoPagadorData }) {
+  const logo = logoEmpresaDataUri();
+  const d = data.divisao;
+  const kwh = `${d.kwh.toLocaleString("pt-BR", { maximumFractionDigits: 2 })} kWh`;
+  const linhas: [string, string][] = [
+    ["Energia instantânea consumida", kwh],
+    [
+      "Tarifa da concessionária, com tributos",
+      `${d.precoKwh.toLocaleString("pt-BR", { style: "currency", currency: "BRL", minimumFractionDigits: 5 })} / kWh`,
+    ],
+    ["Valor sem desconto", fmtBRL(d.valorCheio)],
+    [
+      `Desconto (${((1 - d.percent) * 100).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%)`,
+      `- ${fmtBRL(d.valorCheio - d.valorPagador)}`,
+    ],
+    ["Valor a pagar", fmtBRL(d.valorPagador)],
+  ];
+  return (
+    <Document>
+      <Page size="A4" style={s.page}>
+        <View style={s.topStripeWrap}>
+          <View style={s.topStripeSeg1} />
+          <View style={s.topStripeSeg2} />
+          <View style={s.topStripeSeg3} />
+        </View>
+        <View style={s.topbar}>
+          <View style={{ flex: 1 }}>
+            <Text style={s.clienteNome}>{data.pagador.nome}</Text>
+            <Text style={s.clienteSub}>CPF/CNPJ {formatCpfCnpj(data.pagador.cpfCnpj)}</Text>
+          </View>
+          <View style={s.brandWrap}>
+            {logo ? (
+              // eslint-disable-next-line jsx-a11y/alt-text -- `Image` do @react-pdf/renderer não aceita `alt`
+              <Image src={logo} style={s.brandLogo} />
+            ) : (
+              <Text style={s.brandNome}>{nomeRemetente()}</Text>
+            )}
+          </View>
+        </View>
+        <View style={s.hero}>
+          <View style={s.heroDatas}>
+            <View style={s.heroDataCol}>
+              <Text style={s.heroLbl}>EMISSÃO</Text>
+              <Text style={s.heroAmount}>{data.emissao}</Text>
+            </View>
+            <View style={s.heroDataCol}>
+              <Text style={s.heroLbl}>VENCIMENTO</Text>
+              <Text style={s.heroAmount}>{data.vencimento}</Text>
+            </View>
+          </View>
+          <View style={s.heroPagar}>
+            <Text style={s.heroLbl}>A PAGAR · ASSOCIAÇÃO DE ENERGIA BRASIL SOLAR</Text>
+            <Text style={s.heroAmount}>{fmtBRL(d.valorPagador)}</Text>
+          </View>
+        </View>
+        <View style={s.stripband}>
+          <View style={s.stripcell}>
+            <Text style={s.striplbl}>UNID. CONSUMIDORA</Text>
+            <Text style={s.stripval}>{formatCodigoUc(data.codigoUc)}</Text>
+          </View>
+          <View style={[s.stripcell, s.stripcellBorder]}>
+            <Text style={s.striplbl}>MÊS DE REFERÊNCIA</Text>
+            <Text style={s.stripval}>{`${String(data.mes).padStart(2, "0")}/${data.ano}`}</Text>
+          </View>
+        </View>
+        <Text style={s.sectionTitle}>COMO O VALOR FOI CALCULADO</Text>
+        <View style={[s.statsWrap, { marginBottom: 8 }]}>
+          {linhas.map(([rotulo, valor]) => (
+            <View key={rotulo} style={[s.stat, s.statRow]}>
+              <Text style={{ fontSize: 9, color: C.ink2 }}>{rotulo}</Text>
+              <Text style={s.statVal}>{valor}</Text>
+            </View>
+          ))}
+        </View>
+        <Text style={s.sectionTitle}>PAGAMENTO</Text>
+        <PagamentoPix b={data.boleto} />
       </Page>
     </Document>
   );

@@ -116,6 +116,10 @@ export default function EditarUCPage() {
           percentCompensado: percentDbToInput(uc.percentCompensado),
           percentBandeira: percentDbToInput(uc.percentBandeira),
           percentInstantaneo: percentDbToInput(uc.percentInstantaneo),
+          instantaneoPagadorNome: uc.instantaneoPagadorNome ?? "",
+          instantaneoPagadorCpfCnpj: uc.instantaneoPagadorCpfCnpj ?? "",
+          instantaneoPagadorEmail: uc.instantaneoPagadorEmail ?? "",
+          instantaneoPagadorTelefone: uc.instantaneoPagadorTelefone ?? "",
           // "DIA_FIXO" é o nome antigo de "DIA_FIXO_MES" — salvar já normaliza.
           regraVencimento:
             uc.regraVencimento === "DIA_FIXO" ? "DIA_FIXO_MES" : uc.regraVencimento ?? "",

@@ -5,7 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { FileText, FileBarChart2, Filter, Search, Send, Receipt, X, XCircle, CheckCircle2, Plug, Hourglass, Mail, MessageCircle, UserX, RefreshCw, ShieldAlert, Download, Eye, Lock, LockOpen } from "lucide-react";
+import { FileText, FileBarChart2, Filter, Search, Send, Receipt, X, XCircle, CheckCircle2, Plug, Hourglass, Mail, MessageCircle, UserX, RefreshCw, ShieldAlert, Download, Eye, Lock, LockOpen, Split } from "lucide-react";
 import { toast } from "sonner";
 import { formatMonthYear, formatBRL } from "@/lib/formatters";
 import {
@@ -20,6 +20,8 @@ import { useFiltroTabela, type Faceta } from "@/lib/filtro-tabela";
 import { ExportarTabela } from "@/components/ui/exportar-tabela";
 import { FiltroColuna } from "@/components/ui/filtro-coluna";
 import { AvisoPrimeirasCompensacoes } from "@/components/consumer-units/aviso-primeiras-compensacoes";
+import { DivisaoInstantaneoDialog, type AlvoDivisao } from "@/components/billing/divisao-instantaneo-dialog";
+import type { EstadoDivisao } from "@/lib/divisao-instantaneo";
 import {
   BloquearCobrancaDialog,
   VerBloqueioDialog,
@@ -70,6 +72,8 @@ interface Row {
     whatsappErro?: string | null;
     whatsappNumero?: string | null;
   } | null;
+  /** Parte do instantâneo paga por outra pessoa. null = cobrança de um pagador só. */
+  divisao: EstadoDivisao | null;
   status: string;
   faturaDistribuidoraDisponivel: boolean;
   /** PDF da fatura de energia da distribuidora no mês (null = sem PDF). */
@@ -310,6 +314,7 @@ interface CobrancaModalState {
   emails: string[];
   telefone: string | null;
   jaEnviado: boolean;
+  divisao: EstadoDivisao | null;
   // Parcelamento
   parcelarAtivo: boolean;
   parcelasN: number;
@@ -365,6 +370,7 @@ function podeCobrarEmLote(r: Row): boolean {
   if (r.status === "PAGO" || r.status === "CANCELADO") return false;
   if (r.emImplantacao || r.contato.bloqueia || r.conferencia?.trava) return false;
   if (bloqueioAtivo(r)) return false;
+  if (r.divisao?.erro) return false;
   if (!b.demonstrativoValidadoEm) return false;
   return (b.valorCobranca ?? 0) > 0;
 }
@@ -486,8 +492,9 @@ export default function FaturamentoUCMesPage() {
     useState<"UNDEFINED" | "BOLETO" | "PIX" | "CREDIT_CARD">("BOLETO");
   const [cobrancaSaving, setCobrancaSaving] = useState<"save" | "send" | null>(null);
   const [cancelingId, setCancelingId] = useState<string | null>(null);
-  const [previewModal, setPreviewModal] = useState<{ billingId: string; codigoUc: string; nome: string } | null>(null);
+  const [previewModal, setPreviewModal] = useState<{ billingId: string; codigoUc: string; nome: string; outroPagador: string | null } | null>(null);
   // 🔒 Bloqueio manual: janela de bloquear e janela de ver motivo/desbloquear.
+  const [divisaoAlvo, setDivisaoAlvo] = useState<AlvoDivisao | null>(null);
   const [bloquearAlvo, setBloquearAlvo] = useState<AlvoBloqueio | null>(null);
   const [verBloqueio, setVerBloqueio] = useState<{ alvo: AlvoBloqueio; bloqueio: BloqueioRow } | null>(null);
   // Prévia da FATURA DE ENERGIA (PDF da distribuidora) — o olho da coluna Cobrança.
@@ -764,6 +771,7 @@ export default function FaturamentoUCMesPage() {
       emails: r.contato.emails,
       telefone: r.contato.telefone,
       jaEnviado: !!cobrancaEmitida(r.billing) && r.status !== "CANCELADO",
+      divisao: r.divisao,
       parcelarAtivo: false,
       parcelasN: 2,
       parcelasIntervaloDias: DEFAULT_INTERVAL_DAYS,
@@ -1562,6 +1570,7 @@ export default function FaturamentoUCMesPage() {
                             billingId: r.billing!.id,
                             codigoUc: r.consumerUnit.codigoUc,
                             nome: r.consumerUnit.nome,
+                            outroPagador: r.divisao?.divisao?.valorPagador ? r.divisao.pagador.nome : null,
                           })
                         }
                         title="Pré-visualizar PDF da cobrança que será enviada ao cliente"
@@ -1571,9 +1580,36 @@ export default function FaturamentoUCMesPage() {
                         Visualizar
                       </button>
                     ) : null;
+                    // Quantos kWh do instantâneo a outra pessoa paga neste mês.
+                    const div = r.divisao;
+                    const botaoDivisao =
+                      r.billing && div && !div.emitida ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDivisaoAlvo({
+                              billingId: r.billing!.id,
+                              codigoUc: r.consumerUnit.codigoUc,
+                              nome: r.consumerUnit.nome,
+                              competencia: `${String(parsed!.mesNum).padStart(2, "0")}/${parsed!.ano}`,
+                              divisao: div,
+                            })
+                          }
+                          title={div.erro ?? `Quantidade de kWh do instantâneo paga por ${div.pagador.nome}`}
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded transition-colors text-xs font-medium ${
+                            div.erro
+                              ? "bg-amber-100 text-amber-900 hover:bg-amber-200 dark:bg-amber-950/40 dark:text-amber-200"
+                              : "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200"
+                          }`}
+                        >
+                          <Split className="h-3.5 w-3.5" />
+                          {div.erro ? "Informar kWh da outra pessoa" : "kWh da outra pessoa"}
+                        </button>
+                      ) : null;
                     const botaoVisualizar = (
                       <>
                         {botaoVisualizarSo}
+                        {botaoDivisao}
                         {botaoBloquear}
                       </>
                     );
@@ -1606,6 +1642,22 @@ export default function FaturamentoUCMesPage() {
                               {bloqueio.escopo === "UC" ? " · UC inteira" : ""}
                             </span>
                           )}
+                          {div?.divisao && div.divisao.valorPagador > 0 && (() => {
+                            // Emitida: mostra quem pagou e quem deve.
+                            const itens = div.emitida ? parseInstallments(r.billing?.installments ?? null) : null;
+                            const situacao = (outro: boolean) => {
+                              const it = itens?.find((i) => !!i.pagador === outro);
+                              return !it ? "" : it.pagoEm ? " (pago)" : " (em aberto)";
+                            };
+                            return (
+                              <span className="block text-xs font-normal text-muted-foreground tabular-nums">
+                                Titular {formatBRL(div.divisao.valorTitular)}
+                                {situacao(false)} · {div.pagador.nome} {formatBRL(div.divisao.valorPagador)}
+                                {situacao(true)} ·{" "}
+                                {div.divisao.kwh.toLocaleString("pt-BR", { maximumFractionDigits: 2 })} kWh
+                              </span>
+                            );
+                          })()}
                         </td>
                         <td className="px-3 py-2.5 text-right tabular-nums">
                           <div className="inline-flex items-center justify-end gap-1.5">
@@ -1671,7 +1723,7 @@ export default function FaturamentoUCMesPage() {
                                 sem boleto não há link de pagamento para avisar.
                                 Parcelada fica de fora (como antes): o reenvio
                                 monta o aviso a partir da cobrança única. */}
-                            {r.billing?.asaasChargeId && (
+                            {r.billing && (r.billing.asaasChargeId || r.divisao?.emitida) && (
                               <button
                                 type="button"
                                 onClick={() => handleReenviarAviso(r.billing!.id)}
@@ -1794,11 +1846,15 @@ export default function FaturamentoUCMesPage() {
                                         href={`/api/admin/faturamento/unidades-consumidoras/${r.billing!.id}/boleto?parcela=${i}`}
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        title={`Baixar o boleto da parcela ${i + 1}/${arr.length} — ${formatBRL(p.valor)}, vence ${p.dueDate.split("-").reverse().join("/")}${p.pagoEm ? " (paga)" : ""}`}
+                                        title={`Baixar o boleto ${r.divisao?.emitida ? `de ${p.pagador?.nome ?? "titular"}` : `da parcela ${i + 1}/${arr.length}`} — ${formatBRL(p.valor)}, vence ${p.dueDate.split("-").reverse().join("/")}${p.pagoEm ? " (paga)" : ""}`}
                                         className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
                                       >
                                         <Download className="h-3.5 w-3.5" />
-                                        {i + 1}/{arr.length}
+                                        {r.divisao?.emitida
+                                          ? p.pagador
+                                            ? p.pagador.nome.split(" ")[0]
+                                            : "Titular"
+                                          : `${i + 1}/${arr.length}`}
                                       </a>
                                     ) : null,
                                   )}
@@ -2211,6 +2267,13 @@ export default function FaturamentoUCMesPage() {
                     ? formatBRL(cobrancaModal.valorCobranca)
                     : "—"}
                 </div>
+                {cobrancaModal.divisao?.divisao && cobrancaModal.divisao.divisao.valorPagador > 0 && (
+                  <div className="mt-1 text-xs text-muted-foreground tabular-nums">
+                    Dois boletos: titular {formatBRL(cobrancaModal.divisao.divisao.valorTitular)} ·{" "}
+                    {cobrancaModal.divisao.pagador.nome} {formatBRL(cobrancaModal.divisao.divisao.valorPagador)} (
+                    {cobrancaModal.divisao.pagador.email})
+                  </div>
+                )}
               </div>
 
               <div>
@@ -2246,6 +2309,8 @@ export default function FaturamentoUCMesPage() {
                 </select>
               </div>
 
+              {/* Dividida com outra pessoa não parcela (o servidor também recusa). */}
+              {!cobrancaModal.divisao?.divisao?.valorPagador && (
               <div className="rounded-lg border p-3 space-y-3 bg-muted/20">
                 <label className="flex items-center gap-2 text-sm font-medium cursor-pointer">
                   <input
@@ -2353,6 +2418,7 @@ export default function FaturamentoUCMesPage() {
                   </>
                 )}
               </div>
+              )}
 
               {/* Quem será avisado, ANTES de confirmar.
                   Os dois canais saem sempre — a trava de contato já garantiu
@@ -2437,6 +2503,17 @@ export default function FaturamentoUCMesPage() {
         </div>
       )}
 
+      {divisaoAlvo && (
+        <DivisaoInstantaneoDialog
+          alvo={divisaoAlvo}
+          onClose={() => setDivisaoAlvo(null)}
+          onDone={async () => {
+            setDivisaoAlvo(null);
+            await refreshRows();
+          }}
+        />
+      )}
+
       {/* 🔒 BLOQUEIO MANUAL — janelas (components/billing/bloqueio-cobranca-dialog.tsx) */}
       {bloquearAlvo && (
         <BloquearCobrancaDialog
@@ -2475,6 +2552,16 @@ export default function FaturamentoUCMesPage() {
                 </p>
               </div>
               <div className="flex items-center gap-2">
+                {previewModal.outroPagador && (
+                  <a
+                    href={`/api/admin/faturamento/unidades-consumidoras/${previewModal.billingId}/demonstrativo?pagador=1`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-xs px-2.5 py-1 rounded border hover:bg-muted transition-colors"
+                  >
+                    PDF de {previewModal.outroPagador}
+                  </a>
+                )}
                 <a
                   href={`/api/admin/faturamento/unidades-consumidoras/${previewModal.billingId}/demonstrativo`}
                   target="_blank"

@@ -14,6 +14,8 @@ import { getPayment, getIdentificationField, getPixQrCode } from "@/lib/asaas";
 import { computarAcumulados } from "@/lib/acumulados";
 import { clientePagaRgeDireto as regraClientePagaRgeDireto, regraCobraInstantaneo, resolverCustoSemDesconto } from "@/lib/billing-calculator";
 import { percentCobradoParaDesconto } from "@/lib/crm-desconto";
+import { parcelaDoTitular } from "@/lib/divisao-instantaneo";
+import { divisaoDaCobranca } from "@/lib/divisao-instantaneo-servidor";
 
 export interface DemonstrativoFaturaBoleto {
   tipo: "rge" | "associacao";
@@ -280,8 +282,17 @@ export async function loadDemonstrativoFaturaData(
   // da RGE (repasse do valorTotal), então ali não se soma de novo.
   // Vale também para DESC_COMPENSADA_INSTANTEO (cliente paga a RGE direto).
   const clientePagaRgeDireto = regraClientePagaRgeDireto(uc.regraRemuneracao);
+  // Cobrança DIVIDIDA (lib/divisao-instantaneo.ts): este documento é do TITULAR —
+  // os kWh da outra pessoa saem do valor a pagar, do custo e da economia.
+  const estadoDivisao = await divisaoDaCobranca(billing.id);
+  const divisao = estadoDivisao?.divisao?.valorPagador ? estadoDivisao.divisao : null;
+  const economiaDoPagador = divisao ? divisao.valorCheio - divisao.valorPagador : 0;
+  const valorAPagar = divisao ? divisao.valorTitular : billing.valorCobranca ?? 0;
+  const chargeId =
+    billing.asaasChargeId ??
+    (estadoDivisao?.emitida ? parcelaDoTitular(billing.installments)?.asaasChargeId ?? null : null);
   const custoEnergiaComDesconto =
-    (billing.valorCobranca ?? 0) + (clientePagaRgeDireto ? valorTotalRge : 0);
+    valorAPagar + (clientePagaRgeDireto ? valorTotalRge : 0);
   // Regras com multiplicador de exibição (ex.: DIMARZARI) mostram o "sem
   // desconto" como um múltiplo da própria cobrança; as demais somam
   // fatura da RGE + créditos. Não afeta o valor a pagar.
@@ -291,9 +302,9 @@ export async function loadDemonstrativoFaturaData(
     valorTotalRge + valorCompensado,
     billing.valorEconomia ?? 0,
   );
-  const custoTotalSemDesconto = semDesconto.custoSemDesconto;
-  const economiaMensal = semDesconto.economia;
-  const valorAPagar = billing.valorCobranca ?? 0;
+  const custoTotalSemDesconto = semDesconto.custoSemDesconto - (divisao?.valorCheio ?? 0);
+  const economiaMensal = semDesconto.economia - economiaDoPagador;
+  const creditoDoTitular = valorCompensado - (divisao?.valorCheio ?? 0);
 
   // % de desconto exibido ao cliente. Nas regras com multiplicador é o desconto
   // real da tela (economia ÷ valor sem desconto — 20% quando o fator é 1,25);
@@ -345,9 +356,9 @@ export async function loadDemonstrativoFaturaData(
     let assocPlaceholder: string | undefined;
     let assocPixPng: string | null = null;
     let assocPixPayload: string | null = null;
-    if (billing.asaasChargeId) {
+    if (chargeId) {
       try {
-        const idField = await getIdentificationField(billing.asaasChargeId).catch(() => null);
+        const idField = await getIdentificationField(chargeId).catch(() => null);
         if (idField?.identificationField) {
           assocBarras = idField.identificationField;
           try {
@@ -359,14 +370,14 @@ export async function loadDemonstrativoFaturaData(
         }
         // Pix da mesma cobrança (boleto do Asaas também aceita Pix quando a
         // conta tem chave cadastrada). Sem Pix, o PDF mostra só o boleto.
-        const pix = await getPixQrCode(billing.asaasChargeId).catch(() => null);
+        const pix = await getPixQrCode(chargeId).catch(() => null);
         if (pix?.encodedImage) {
           assocPixPng = `data:image/png;base64,${pix.encodedImage}`;
           assocPixPayload = pix.payload ?? null;
         }
         // Cobrança emitida ANTES de existir `emitidaEm` (07/12/2026): a data de
         // criação no Asaas é a emissão real. Grava uma vez e trava.
-        const pagamento = await getPayment(billing.asaasChargeId).catch(() => null);
+        const pagamento = await getPayment(chargeId).catch(() => null);
         if (!emitidaEm && pagamento?.dateCreated) {
           emitidaEm = new Date(`${pagamento.dateCreated.slice(0, 10)}T12:00:00.000Z`);
           await prisma.consumerUnitBilling
@@ -385,7 +396,9 @@ export async function loadDemonstrativoFaturaData(
       titulo: `Associação de Energia Brasil Solar · Aluguel da usina ${mesLabel}`,
       valor: valorAPagar,
       vencimento: fmtDateBR(billing.dataVencimento),
-      observacao: "desconto aplicado",
+      observacao: divisao
+        ? `desconto aplicado · ${divisao.kwh.toLocaleString("pt-BR", { maximumFractionDigits: 2 })} kWh do instantâneo cobrados à parte`
+        : "desconto aplicado",
       codigoBarras: assocBarras,
       codigoBarrasPng: assocBarrasPng,
       codigoBarrasPlaceholder: assocPlaceholder,
@@ -465,8 +478,8 @@ export async function loadDemonstrativoFaturaData(
         valor: custoTotalSemDesconto,
         obs: semDesconto.viaMultiplicador
           ? "Referência contratual"
-          : valorCompensado > 0
-          ? `R$ ${valorCompensado.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} em crédito`
+          : creditoDoTitular > 0
+          ? `R$ ${creditoDoTitular.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} em crédito`
           : "Sem créditos no mês",
       },
       custoEnergiaComDesconto: {
@@ -480,7 +493,8 @@ export async function loadDemonstrativoFaturaData(
         obs: `${MES_LABEL_CURTO[billing.mes - 1]}/${billing.ano}`,
       },
       economiaTotalAcumulada: {
-        valor: acumulados.economiaR$,
+        // Emitida, o mês já entra descontado em `computarAcumulados`.
+        valor: acumulados.economiaR$ - (estadoDivisao?.emitida ? 0 : economiaDoPagador),
         obs: "Desde o início do contrato",
       },
     },

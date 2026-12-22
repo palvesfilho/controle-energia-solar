@@ -15,7 +15,8 @@
 import { renderToBuffer } from "@react-pdf/renderer";
 import { prisma } from "@/lib/prisma";
 import { loadDemonstrativoFaturaData } from "@/lib/demonstrativo-fatura";
-import { DemonstrativoFaturaPdf } from "@/components/billing/demonstrativo-fatura-pdf";
+import { loadDemonstrativoPagadorData } from "@/lib/demonstrativo-pagador";
+import { DemonstrativoFaturaPdf, DemonstrativoPagadorPdf } from "@/components/billing/demonstrativo-fatura-pdf";
 import { saveBufferToStorage } from "@/lib/file-storage";
 import { nomeArquivoCobranca } from "@/lib/nome-arquivo-cobranca";
 
@@ -76,6 +77,40 @@ export async function gerarESalvarDemonstrativo(
       codigoUc: billing.consumerUnit.codigoUc,
       ano: billing.ano,
       mes: billing.mes,
+    }),
+  };
+}
+
+/**
+ * O PDF da OUTRA PESSOA de uma cobrança dividida (lib/divisao-instantaneo.ts).
+ * Arquivo próprio: o do titular tem consumo e economia que não são dela. A
+ * chave tem que casar com `chaveDoDemonstrativo` (`lib/fatura-publica.ts`).
+ */
+export async function gerarESalvarDemonstrativoPagador(
+  billingId: string,
+  opts: { salvar?: boolean } = {},
+): Promise<{ buffer: Buffer; nomeArquivo: string }> {
+  const data = await loadDemonstrativoPagadorData(billingId);
+  if (!data) throw new Error("Esta cobrança não tem parte de outra pessoa");
+  const buffer = Buffer.from(await renderToBuffer(DemonstrativoPagadorPdf({ data })));
+  if (opts.salvar !== false) {
+    const b = await prisma.consumerUnitBilling.findUniqueOrThrow({
+      where: { id: billingId },
+      select: { consumerUnitId: true },
+    });
+    await saveBufferToStorage(
+      buffer,
+      `demonstrativos/${b.consumerUnitId}`,
+      `${data.ano}-${String(data.mes).padStart(2, "0")}-demonstrativo-instantaneo.pdf`,
+    );
+  }
+  return {
+    buffer,
+    nomeArquivo: nomeArquivoCobranca({
+      clienteNome: data.pagador.nome,
+      codigoUc: data.codigoUc,
+      ano: data.ano,
+      mes: data.mes,
     }),
   };
 }

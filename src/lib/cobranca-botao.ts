@@ -160,5 +160,6 @@ async function linkDaAcao(
 
 function primeiraParcelaAberta(b: BillingParaBotao) {
   const parcelas = parseInstallments(b.installments);
-  return parcelas?.find((p) => !p.pagoEm && p.asaasChargeId) ?? null;
+  // Boleto da outra pessoa (cobrança dividida) nunca vai no email do titular.
+  return parcelas?.find((p) => !p.pagador && !p.pagoEm && p.asaasChargeId) ?? null;
 }
