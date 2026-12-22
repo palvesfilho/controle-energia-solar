@@ -7,6 +7,7 @@ import { ArrowLeft, Trash2, AlertTriangle, Power, PowerOff } from "lucide-react"
 import { toast } from "sonner";
 import { UCForm, UCFormData, EMPTY_UC_FORM, percentDbToInput } from "@/components/consumer-units/uc-form";
 import { UcCredentialsForm } from "@/components/consumer-units/uc-credentials-form";
+import { RegrasPeriodoCard } from "@/components/consumer-units/regras-periodo-card";
 import { UcBills } from "@/components/consumer-units/uc-bills";
 import { motivoNaoPodeLancar } from "@/lib/fatura-lancamento-manual";
 import { Separator } from "@/components/ui/separator";
@@ -63,6 +64,8 @@ export default function EditarUCPage() {
   // antigo é obrigatório — ver `exigeCodigoUcAntigo`. Sem ela, uma UC velha
   // pareceria recém-cadastrada e cairia na dispensa por engano.
   const [createdAt, setCreatedAt] = useState<string | null>(null);
+  // UC com regras por período: regra, percentuais e pagador saem do formulário.
+  const [temPeriodos, setTemPeriodos] = useState(false);
   const [acessoPrazoEm, setAcessoPrazoEm] = useState<string | null>(null);
   // "Lançar fatura manualmente" (foto) — só Grupo B da Associação.
   const [bloqueioLancamento, setBloqueioLancamento] = useState<string | null>(null);
@@ -75,6 +78,7 @@ export default function EditarUCPage() {
       })
       .then((uc) => {
         setAtiva(!!uc.active);
+        setTemPeriodos((uc.regrasPeriodo?.length ?? 0) > 0);
         setStatusChanges(uc.statusChanges ?? []);
         setDocumentos(uc as DocumentosDoCadastro);
         setCreatedAt(uc.createdAt ?? null);
@@ -143,7 +147,19 @@ export default function EditarUCPage() {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         // O acesso à concessionária é do card logo abaixo, não deste formulário.
-        body: JSON.stringify({ ...data, loginDistribuidora: undefined, senhaDistribuidora: undefined }),
+        body: JSON.stringify({
+          ...data,
+          loginDistribuidora: undefined,
+          senhaDistribuidora: undefined,
+          // Com períodos, quem grava estes campos é o card de regras.
+          ...(temPeriodos && {
+            regraRemuneracao: undefined,
+            percentCompensado: undefined,
+            percentBandeira: undefined,
+            percentInstantaneo: undefined,
+            pagadorFaturaEnergia: undefined,
+          }),
+        }),
       });
       if (res.ok) {
         // A API replica o código no cadastro Brasil Solar do mesmo cliente.
@@ -273,6 +289,7 @@ export default function EditarUCPage() {
         submitLabel="Salvar Alterações"
         createdAt={createdAt}
         acessoNoCard
+        regrasPorPeriodo={temPeriodos}
         // UC cadastrada pela fila do CRM guarda no `cpfCnpj` o documento de
         // quem ASSINOU a adesão; a legada guarda o titular da distribuidora,
         // que pela regra do Paulo não diz nada sobre quem se cobra.
@@ -297,6 +314,8 @@ export default function EditarUCPage() {
           />
         }
       />
+
+      <RegrasPeriodoCard consumerUnitId={id} onSalvo={carregarUc} />
 
       <Separator />
 

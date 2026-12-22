@@ -8,6 +8,7 @@
  *     contam desde `ConsumerUnit.dataInicioContrato` (fallback: vigenciaCompensacao).
  *   - Boletos[] tem 1 item em FAT_UNICA e 2 em PERCENTUAL_SOBRE_COMPENSADO.
  */
+import { termosDoMes } from "@/lib/regra-periodo";
 import { prisma } from "@/lib/prisma";
 import { getPayment, getIdentificationField, getPixQrCode } from "@/lib/asaas";
 import { computarAcumulados } from "@/lib/acumulados";
@@ -182,13 +183,17 @@ export async function loadDemonstrativoFaturaData(
     where: { id: billingId },
     include: {
       consumerUnit: {
-        include: { consumer: true, plant: true },
+        include: { consumer: true, plant: true, regrasPeriodo: true },
       },
     },
   });
   if (!billing) return null;
 
-  const uc = billing.consumerUnit;
+  // Regra e percentuais do MÊS da cobrança, não os de hoje (lib/regra-periodo.ts).
+  const uc = {
+    ...billing.consumerUnit,
+    ...termosDoMes(billing.consumerUnit, billing.ano, billing.mes),
+  };
   const consumer = uc.consumer;
   let emitidaEm: Date | null = billing.emitidaEm;
 

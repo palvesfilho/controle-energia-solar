@@ -24,6 +24,7 @@
  * não segue este regime, e vice-versa.
  */
 
+import { SELECT_TERMOS, termosDoMes, type UcComRegras } from "@/lib/regra-periodo";
 import { calcularValorCobrado } from "@/lib/billing-calculator";
 
 /** CNPJ da Dommo Soluções, só dígitos. */
@@ -194,6 +195,8 @@ export function calcularRemuneracaoDommo(
  * diferentes em cada tela, sem erro nenhum.
  */
 export const SELECT_BILL_DOMMO = {
+  anoReferencia: true,
+  mesReferencia: true,
   injetadaOucTeValor: true,
   injetadaOucTusdValor: true,
   bandeiraAmarelaCreditoValor: true,
@@ -218,10 +221,7 @@ export const SELECT_BILL_DOMMO = {
     select: {
       codigoUc: true,
       nome: true,
-      regraRemuneracao: true,
-      percentCompensado: true,
-      percentBandeira: true,
-      percentInstantaneo: true,
+      ...SELECT_TERMOS,
       plant: {
         select: {
           numeroUsina: true,
@@ -235,6 +235,8 @@ export const SELECT_BILL_DOMMO = {
 } as const;
 
 export interface BillParaDommo {
+  anoReferencia: number;
+  mesReferencia: number;
   injetadaOucTeValor: number | null;
   injetadaOucTusdValor: number | null;
   bandeiraAmarelaCreditoValor: number | null;
@@ -255,20 +257,16 @@ export interface BillParaDommo {
   tarifaTusdForaPonta: number | null;
   energiaInjetadaPropriaTeValor: number | null;
   energiaInjetadaPropriaTusdValor: number | null;
-  consumerUnit: {
+  consumerUnit: (UcComRegras & {
     codigoUc: string;
     nome: string | null;
-    regraRemuneracao: string | null;
-    percentCompensado: number | null;
-    percentBandeira: number | null;
-    percentInstantaneo: number | null;
     plant: {
       numeroUsina: string | null;
       unidadeConsumidora: string | null;
       codigoCliente: string | null;
       regraInstalacao: string | null;
     } | null;
-  } | null;
+  }) | null;
 }
 
 /**
@@ -331,10 +329,7 @@ export function apurarRemuneracaoDommo(
       energiaInjetadaPropriaTusdValor: bill.energiaInjetadaPropriaTusdValor,
     },
     {
-      regraRemuneracao: uc.regraRemuneracao,
-      percentCompensado: uc.percentCompensado,
-      percentBandeira: uc.percentBandeira,
-      percentInstantaneo: uc.percentInstantaneo,
+      ...termosDoMes(uc, bill.anoReferencia, bill.mesReferencia),
       isGeradoraDescontado,
     },
   );

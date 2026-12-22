@@ -97,8 +97,6 @@ export async function syncInvestorPayablesFromBill(
       id: true,
       consumerUnitId: true,
       plantId: true,
-      anoReferencia: true,
-      mesReferencia: true,
       energiaCompensada: true,
       energiaInjetadaMedidorKwh: true,
       dataLeituraAtual: true,

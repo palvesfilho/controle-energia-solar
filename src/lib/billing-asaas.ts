@@ -174,7 +174,7 @@ export async function emitBillingToAsaas(
   // é a implantação, e um "no_value" mandaria o operador procurar defeito no
   // cálculo. Este é o ponto único por onde passam a emissão avulsa, o lote e o
   // pipeline do demonstrativo — ver lib/uc-trava-faturamento.ts.
-  if (!(await ucLiberadaParaFaturar(uc.id))) {
+  if (!(await ucLiberadaParaFaturar(uc.id, billing.ano, billing.mes))) {
     return {
       billingId,
       ok: false,

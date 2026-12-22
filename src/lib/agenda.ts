@@ -1,3 +1,4 @@
+import { SELECT_TERMOS, termosDoMes } from "@/lib/regra-periodo";
 import { textoMotivo } from "@/lib/cobranca-bloqueio";
 import { prisma } from "./prisma";
 import { formatCodigoUc } from "./uc-codigo";
@@ -142,7 +143,17 @@ export async function getTasksForWeek(start: Date, end: Date): Promise<AgendaTas
       },
       OR: [
         { plantId: { not: null } },
-        { consumerUnit: { origem: "PADRAO", pagadorFaturaEnergia: "GESTORA" } },
+        // Pré-filtro: pagador do cadastro OU de algum período. Quem paga NAQUELE
+        // mês é decidido no laço abaixo (lib/regra-periodo.ts).
+        {
+          consumerUnit: {
+            origem: "PADRAO",
+            OR: [
+              { pagadorFaturaEnergia: "GESTORA" },
+              { regrasPeriodo: { some: { pagadorFaturaEnergia: "GESTORA" } } },
+            ],
+          },
+        },
       ],
     },
     select: {
@@ -154,12 +165,20 @@ export async function getTasksForWeek(start: Date, end: Date): Promise<AgendaTas
       mesReferencia: true,
       anoReferencia: true,
       consumerUnitId: true,
-      consumerUnit: { select: { nome: true, codigoUc: true } },
+      plantId: true,
+      consumerUnit: { select: { nome: true, codigoUc: true, ...SELECT_TERMOS } },
       plant: { select: { name: true, unidadeConsumidora: true, pagadorFaturaEnergia: true } },
     },
   });
 
   for (const b of billsForPayment) {
+    if (
+      !b.plantId &&
+      b.consumerUnit &&
+      termosDoMes(b.consumerUnit, b.anoReferencia, b.mesReferencia).pagadorFaturaEnergia !== "GESTORA"
+    ) {
+      continue;
+    }
     const vencimento = toDateOnly(b.vencimento);
     if (!vencimento) continue;
     const scheduled = previousBusinessDay(addDays(vencimento, -2));

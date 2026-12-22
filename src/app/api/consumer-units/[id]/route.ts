@@ -29,6 +29,7 @@ export async function GET(
       plant: { select: { id: true, name: true } },
       // Auditoria do liga/desliga — mesma leitura da tela da usina.
       statusChanges: { orderBy: { createdAt: "desc" }, take: 20 },
+      regrasPeriodo: { orderBy: { inicioRef: "asc" } },
     },
   });
 
@@ -51,9 +52,27 @@ export async function PUT(
 
   const body = await req.json();
 
-  const existing = await prisma.consumerUnit.findUnique({ where: { id } });
+  const existing = await prisma.consumerUnit.findUnique({
+    where: { id },
+    include: { _count: { select: { regrasPeriodo: true } } },
+  });
   if (!existing) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  // UC com regras por período: estes campos são cópia do último período e só o
+  // PUT /regras os grava. Um formulário aberto antes da divisão mandaria os
+  // valores antigos por cima — por isso são descartados aqui também.
+  if (existing._count.regrasPeriodo > 0) {
+    for (const campo of [
+      "regraRemuneracao",
+      "percentCompensado",
+      "percentBandeira",
+      "percentInstantaneo",
+      "pagadorFaturaEnergia",
+    ]) {
+      delete body[campo];
+    }
   }
 
   const codigoUc = normalizeCodigoUc(body.codigoUc);

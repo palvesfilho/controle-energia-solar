@@ -15,6 +15,7 @@
  * Fallback (sem essas datas): 1º dia do mês de referência → último dia.
  */
 
+import { SELECT_TERMOS, termosDoMes } from "@/lib/regra-periodo";
 import { regraCobraInstantaneo } from "@/lib/billing-calculator";
 import { prisma } from "@/lib/prisma";
 import { getRangeTotal as froniusRangeTotal } from "@/lib/fronius";
@@ -95,7 +96,7 @@ export async function syncGeracaoInversorForBill(
     select: {
       id: true,
       plantId: true,
-      consumerUnit: { select: { plantId: true, regraRemuneracao: true } },
+      consumerUnit: { select: { plantId: true, ...SELECT_TERMOS } },
       anoReferencia: true,
       mesReferencia: true,
       dataLeituraAnterior: true,
@@ -129,8 +130,11 @@ export async function syncGeracaoInversorForBill(
   // no telhado do próprio cliente — a geração vem da usina da UC.
   const plantId =
     bill.plantId ??
-    (regraCobraInstantaneo(bill.consumerUnit?.regraRemuneracao)
-      ? bill.consumerUnit?.plantId ?? null
+    (bill.consumerUnit &&
+    regraCobraInstantaneo(
+      termosDoMes(bill.consumerUnit, bill.anoReferencia, bill.mesReferencia).regraRemuneracao,
+    )
+      ? bill.consumerUnit.plantId
       : null);
 
   if (!plantId) {

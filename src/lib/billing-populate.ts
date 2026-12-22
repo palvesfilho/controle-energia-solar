@@ -10,6 +10,7 @@
  *  - Nunca toca em observacoes, notificarEmail, notificarWhatsapp, faturaUrl.
  */
 
+import { SELECT_TERMOS, termosDoMes } from "@/lib/regra-periodo";
 import { prisma } from "@/lib/prisma";
 import { calcularValorCobrado, regraCobraInstantaneo } from "@/lib/billing-calculator";
 import {
@@ -142,10 +143,7 @@ export async function populateBillingFromBill(
           id: true,
           codigoUc: true,
           plantId: true,
-          regraRemuneracao: true,
-          percentCompensado: true,
-          percentBandeira: true,
-          percentInstantaneo: true,
+          ...SELECT_TERMOS,
           regraVencimento: true,
           valorVencimento: true,
           plant: {
@@ -175,7 +173,11 @@ export async function populateBillingFromBill(
     };
   }
 
-  const uc = bill.consumerUnit;
+  // Regra e percentuais do MÊS da fatura, não os de hoje (lib/regra-periodo.ts).
+  const uc = {
+    ...bill.consumerUnit,
+    ...termosDoMes(bill.consumerUnit, bill.anoReferencia, bill.mesReferencia),
+  };
 
   // Detecta se é UC geradora com regra DESCONTADO — nesse caso o cálculo
   // da cobrança inclui o consumo instantâneo (energia gerada e consumida

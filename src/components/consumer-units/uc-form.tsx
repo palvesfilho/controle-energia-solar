@@ -256,6 +256,11 @@ interface Props {
    * card é lido pelo robô de faturas.
    */
   acessoNoCard?: boolean;
+  /**
+   * A UC tem regras por período (card "Regras de cobrança por período"): regra,
+   * percentuais e pagador são editados lá e somem daqui.
+   */
+  regrasPorPeriodo?: boolean;
 }
 
 export function UCForm({
@@ -271,6 +276,7 @@ export function UCForm({
   documentoVeioDaAdesao = false,
   contatoSugerido,
   acessoNoCard = false,
+  regrasPorPeriodo = false,
 }: Props) {
   const [novoConsumidorAberto, setNovoConsumidorAberto] = useState(false);
   const [form, setForm] = useState<UCFormData>(() => {
@@ -736,6 +742,13 @@ export function UCForm({
               ))}
             </select>
           </div>
+          {regrasPorPeriodo ? (
+            <p className="md:col-span-2 rounded-md border bg-muted/40 px-3 py-2 text-sm">
+              Regra, percentuais e quem paga a fatura de energia mudam por período nesta UC. Edite em{" "}
+              <a href="#regras-por-periodo" className="text-primary underline">Regras de cobrança por período</a>.
+            </p>
+          ) : (
+          <>
           <div className="space-y-2 md:col-span-2">
             <Label htmlFor="regraRemuneracao">
               Regra de Remuneração
@@ -867,6 +880,8 @@ export function UCForm({
                 Energia gerada e consumida na hora. Vazio = usa o percentual do compensado.
               </p>
             </div>
+          )}
+          </>
           )}
           <div className="space-y-2">
             <Label htmlFor="regraVencimento">Regra de Vencimento</Label>

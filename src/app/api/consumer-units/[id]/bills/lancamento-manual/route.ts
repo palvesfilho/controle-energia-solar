@@ -22,6 +22,7 @@
  *
  * Quem pode: FULL_ADMIN_TRIO (isAdminRole).
  */
+import { SELECT_TERMOS, termosDoMes } from "@/lib/regra-periodo";
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "@/lib/auth-compat";
 import { authOptions } from "@/lib/auth-options";
@@ -71,7 +72,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       origem: true,
       grupo: true,
       modalidadeTarifaria: true,
-      regraRemuneracao: true,
+      ...SELECT_TERMOS,
     },
   });
   if (!uc) return NextResponse.json({ error: "UC não encontrada" }, { status: 404 });
@@ -106,7 +107,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
   // Regra que cobra o instantâneo: sem as datas de leitura a geração do
   // inversor seria buscada no mês civil, não no período da fatura.
-  const erros = validarLancamento(dados, regraCobraInstantaneo(uc.regraRemuneracao));
+  const erros = validarLancamento(dados, regraCobraInstantaneo(termosDoMes(uc, Number(dados.ano), Number(dados.mes)).regraRemuneracao));
   if (erros.length) return NextResponse.json({ error: erros.join(" "), erros }, { status: 400 });
 
   const soma = conferirSoma(dados);

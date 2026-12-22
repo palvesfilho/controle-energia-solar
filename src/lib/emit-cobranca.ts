@@ -72,7 +72,7 @@ export async function emitirCobrancaComDemonstrativo(
   // 1) Pré-condição: demonstrativo validado
   const pre = await prisma.consumerUnitBilling.findUnique({
     where: { id: billingId },
-    select: { id: true, demonstrativoValidadoEm: true, consumerUnitId: true },
+    select: { id: true, demonstrativoValidadoEm: true, consumerUnitId: true, ano: true, mes: true },
   });
   if (!pre) return { ok: false, billingId, error: "Cobrança não encontrada" };
   if (!pre.demonstrativoValidadoEm) {
@@ -88,7 +88,7 @@ export async function emitirCobrancaComDemonstrativo(
   // `emitBillingToAsaas` também trava (é o ponto único), mas repetir aqui é de
   // propósito: assim a recusa chega ao operador com a frase inteira ANTES de
   // qualquer ida ao Asaas, em vez de um `skipped` genérico no meio do pipeline.
-  if (!(await ucLiberadaParaFaturar(pre.consumerUnitId))) {
+  if (!(await ucLiberadaParaFaturar(pre.consumerUnitId, pre.ano, pre.mes))) {
     return {
       ok: false,
       billingId,

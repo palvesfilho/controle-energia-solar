@@ -1,3 +1,4 @@
+import { termosDoMes } from "@/lib/regra-periodo";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { calcularValorCobrado } from "@/lib/billing-calculator";
@@ -48,6 +49,7 @@ export async function GET(req: NextRequest) {
       include: {
         consumer: { select: { id: true, name: true } },
         plant: { select: { id: true, name: true } },
+        regrasPeriodo: true,
         cpflCredential: {
           select: {
             id: true,
@@ -297,12 +299,7 @@ export async function GET(req: NextRequest) {
             ultimaTentativaSync: uc.cpflCredential.ultimaTentativaSync,
           }
         : null,
-      {
-        regraRemuneracao: uc.regraRemuneracao,
-        percentCompensado: uc.percentCompensado,
-        percentBandeira: uc.percentBandeira,
-        percentInstantaneo: uc.percentInstantaneo,
-      },
+      termosDoMes(uc, ano, mes),
     ),
   );
 

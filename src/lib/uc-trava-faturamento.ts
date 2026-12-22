@@ -33,6 +33,7 @@
  * A guarda `scripts/verifica-trava-faturamento.ts` roda no build e quebra se
  * algum desses pontos perder a trava.
  */
+import { SELECT_TERMOS, termosDoMes } from "@/lib/regra-periodo";
 import { prisma } from "@/lib/prisma";
 import { FATURA_COMPENSADA } from "@/lib/uc-implantacao";
 
@@ -89,29 +90,47 @@ export function regraIsentaDaTravaImplantacao(regra: string | null | undefined):
   return !!regra && regra.startsWith("FAT_UNICA");
 }
 
-/** Pode emitir cobrança? Já compensou OU está numa regra FAT_UNICA. */
-export async function ucLiberadaParaFaturar(consumerUnitId: string): Promise<boolean> {
-  const uc = await prisma.consumerUnit.findUnique({
-    where: { id: consumerUnitId },
-    select: { regraRemuneracao: true },
-  });
-  if (regraIsentaDaTravaImplantacao(uc?.regraRemuneracao)) return true;
-  return ucJaCompensou(consumerUnitId);
+/**
+ * Pode emitir a cobrança DESTE mês? Já compensou OU a regra do mês é FAT_UNICA.
+ * A regra é a da competência (lib/regra-periodo.ts), não a de hoje.
+ */
+export async function ucLiberadaParaFaturar(
+  consumerUnitId: string,
+  ano: number,
+  mes: number,
+): Promise<boolean> {
+  return (await liberacaoParaFaturar([consumerUnitId]))(consumerUnitId, ano, mes);
 }
 
-/** Versão em lote de `ucLiberadaParaFaturar`. */
-export async function ucsLiberadasParaFaturar(ids: string[]): Promise<Set<string>> {
-  if (ids.length === 0) return new Set();
-  const [compensaram, fatUnica] = await Promise.all([
+/** Versão em lote de `ucLiberadaParaFaturar`, para um mês. */
+export async function ucsLiberadasParaFaturar(
+  ids: string[],
+  ano: number,
+  mes: number,
+): Promise<Set<string>> {
+  const liberada = await liberacaoParaFaturar(ids);
+  return new Set(ids.filter((id) => liberada(id, ano, mes)));
+}
+
+/** Para listas com vários meses: uma ida ao banco, depois pergunta por UC + mês. */
+export async function liberacaoParaFaturar(
+  ids: string[],
+): Promise<(consumerUnitId: string, ano: number, mes: number) => boolean> {
+  if (ids.length === 0) return () => false;
+  const [compensaram, ucs] = await Promise.all([
     ucsQueJaCompensaram(ids),
     // origem-ok: só lê a regra das UCs cujos ids o chamador já escolheu (e filtrou)
     prisma.consumerUnit.findMany({
-      where: { id: { in: ids }, regraRemuneracao: { startsWith: "FAT_UNICA" } },
-      select: { id: true },
+      where: { id: { in: ids } },
+      select: { id: true, ...SELECT_TERMOS },
     }),
   ]);
-  for (const u of fatUnica) compensaram.add(u.id);
-  return compensaram;
+  const porId = new Map(ucs.map((u) => [u.id, u]));
+  return (id, ano, mes) => {
+    if (compensaram.has(id)) return true;
+    const uc = porId.get(id);
+    return !!uc && regraIsentaDaTravaImplantacao(termosDoMes(uc, ano, mes).regraRemuneracao);
+  };
 }
 
 export interface ResultadoTrava {
@@ -130,10 +149,10 @@ export async function travaFaturamentoPorBilling(
 ): Promise<ResultadoTrava> {
   const billing = await prisma.consumerUnitBilling.findUnique({
     where: { id: billingId },
-    select: { consumerUnitId: true },
+    select: { consumerUnitId: true, ano: true, mes: true },
   });
   if (!billing) return { liberado: false, motivo: "Cobrança não encontrada" };
-  if (await ucLiberadaParaFaturar(billing.consumerUnitId)) {
+  if (await ucLiberadaParaFaturar(billing.consumerUnitId, billing.ano, billing.mes)) {
     return { liberado: true, consumerUnitId: billing.consumerUnitId };
   }
   return {

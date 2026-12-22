@@ -66,6 +66,8 @@ export interface CobrancaRecalculada {
 export async function recalcularCobrancasPendentes(
   consumerUnitId: string,
   meses = MESES_RECALCULO,
+  /** Só as competências que interessam (ex.: as que trocaram de regra). */
+  filtro: (ano: number, mes: number) => boolean = () => true,
 ): Promise<CobrancaRecalculada[]> {
   const agora = new Date(new Date().toLocaleString("en-US", { timeZone: "America/Sao_Paulo" }));
   const idxMin = agora.getFullYear() * 12 + agora.getMonth() - meses;
@@ -77,7 +79,7 @@ export async function recalcularCobrancasPendentes(
 
   const mudaram: CobrancaRecalculada[] = [];
   for (const c of pendentes) {
-    if (c.ano * 12 + (c.mes - 1) < idxMin) continue;
+    if (c.ano * 12 + (c.mes - 1) < idxMin || !filtro(c.ano, c.mes)) continue;
     const fatura = await faturaDaCobranca(consumerUnitId, c.ano, c.mes);
     if (!fatura) continue;
     const r = await populateBillingFromBill(fatura.id, { sincronizarGeracao: false });

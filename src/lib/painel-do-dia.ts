@@ -18,7 +18,7 @@ import {
 } from "./date-only";
 import { PRAZO_ANALISE_RGE_DIAS } from "./transferencia-creditos";
 import { precisaConferenciaManual, type SituacaoProtocolo } from "./rge-protocolo";
-import { ucsLiberadasParaFaturar } from "./uc-trava-faturamento";
+import { liberacaoParaFaturar } from "./uc-trava-faturamento";
 import { SEM_UC_BRASIL_SOLAR } from "./uc-origem";
 import { formatCodigoUc } from "./uc-codigo";
 import { avulsasVencidas, parceladasEmAtraso, whereFaturaEmAtraso } from "./inadimplencia";
@@ -431,14 +431,14 @@ export async function getPainelDoDia(): Promise<PainelDoDia> {
   {
     // Trava dura: UC que nunca compensou não pode ser faturada. Ela sai da
     // fila (não é trabalho possível) e entra no aviso.
-    const compensaram = await ucsLiberadasParaFaturar(
+    const liberada = await liberacaoParaFaturar(
       Array.from(new Set(cobrancasPendentes.map((c) => c.consumerUnitId))),
     );
     const mesAtual = hoje.getUTCFullYear() * 12 + hoje.getUTCMonth();
     const idadeEmMeses = (c: { ano: number; mes: number }) => mesAtual - (c.ano * 12 + c.mes - 1);
     const recentes = cobrancasPendentes.filter((c) => idadeEmMeses(c) < MESES_COBRANCA_NA_FILA);
     const legadas = cobrancasPendentes.filter((c) => idadeEmMeses(c) >= MESES_COBRANCA_NA_FILA);
-    const liberadas = recentes.filter((c) => compensaram.has(c.consumerUnitId));
+    const liberadas = recentes.filter((c) => liberada(c.consumerUnitId, c.ano, c.mes));
     const travadas = recentes.length - liberadas.length;
     const validadas = liberadas.filter((c) => c.demonstrativoValidadoEm).length;
 

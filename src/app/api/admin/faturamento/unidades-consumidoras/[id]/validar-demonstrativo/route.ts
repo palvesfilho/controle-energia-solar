@@ -34,7 +34,7 @@ export async function POST(_req: NextRequest, ctx: RouteCtx) {
   const { id } = await ctx.params;
   const billing = await prisma.consumerUnitBilling.findUnique({
     where: { id },
-    select: { id: true, asaasChargeId: true, consumerUnitId: true },
+    select: { id: true, asaasChargeId: true, consumerUnitId: true, ano: true, mes: true },
   });
   if (!billing) {
     return NextResponse.json({ error: "Cobrança não encontrada" }, { status: 404 });
@@ -49,7 +49,7 @@ export async function POST(_req: NextRequest, ctx: RouteCtx) {
   // A emissão já trava (lib/uc-trava-faturamento.ts), mas validar é o gesto que
   // ACENDE o botão "Realizar Cobrança": deixar validar seria deixar a tela
   // prometer uma cobrança que o Asaas depois recusa.
-  if (!(await ucLiberadaParaFaturar(billing.consumerUnitId))) {
+  if (!(await ucLiberadaParaFaturar(billing.consumerUnitId, billing.ano, billing.mes))) {
     return NextResponse.json({ error: MENSAGEM_SEM_COMPENSACAO }, { status: 409 });
   }
   // 🔒 BLOQUEIO MANUAL — validar acende "Realizar Cobrança"; bloqueada, a

@@ -101,7 +101,7 @@ export async function GET(req: NextRequest) {
   // só para a tela desabilitar o botão em vez de deixar clicar e falhar. Uma
   // consulta para todas as UCs do mês, não uma por linha.
   // FAT_UNICA fica fora da trava (cobra a fatura RGE cheia) — ver ucLiberadaParaFaturar.
-  const jaCompensaram = await ucsLiberadasParaFaturar(units.map((u) => u.id));
+  const jaCompensaram = await ucsLiberadasParaFaturar(units.map((u) => u.id), ano, mes);
 
   // 🔒 TRAVA DE CONTATO — mesma ideia: a recusa dura mora no servidor
   // (lib/uc-trava-contato.ts); isto aqui é para a tela mostrar O QUE FALTA e

@@ -1,3 +1,4 @@
+import { SELECT_TERMOS, termosDoMes } from "@/lib/regra-periodo";
 import { prisma } from "@/lib/prisma";
 import { parseInstallments } from "@/lib/billing-installments";
 import { getCustomer, listPayments, type AsaasPaymentListItem } from "@/lib/asaas";
@@ -507,7 +508,15 @@ export async function calcularFluxoCaixa(
         {
           OR: [
             { plantId: { not: null }, plant: { pagadorFaturaEnergia: "GESTORA" } },
-            { consumerUnit: { origem: "PADRAO", pagadorFaturaEnergia: "GESTORA" } },
+            {
+              consumerUnit: {
+                origem: "PADRAO",
+                OR: [
+                  { pagadorFaturaEnergia: "GESTORA" },
+                  { regrasPeriodo: { some: { pagadorFaturaEnergia: "GESTORA" } } },
+                ],
+              },
+            },
           ],
         },
       ],
@@ -519,14 +528,22 @@ export async function calcularFluxoCaixa(
       pagoEm: true,
       mesReferencia: true,
       anoReferencia: true,
-      plant: { select: { name: true } },
-      consumerUnit: { select: { nome: true, codigoUc: true } },
+      plant: { select: { name: true, pagadorFaturaEnergia: true } },
+      consumerUnit: { select: { nome: true, codigoUc: true, ...SELECT_TERMOS } },
     },
   });
 
   let contasVencidasSemPgto = 0;
   let contasVencidasSemPgtoValor = 0;
   for (const c of contas) {
+    // Quem paga a RGE pode mudar por período (lib/regra-periodo.ts).
+    if (
+      c.plant?.pagadorFaturaEnergia !== "GESTORA" &&
+      c.consumerUnit &&
+      termosDoMes(c.consumerUnit, c.anoReferencia, c.mesReferencia).pagadorFaturaEnergia !== "GESTORA"
+    ) {
+      continue;
+    }
     const valor = c.valorTotal ?? 0;
     if (valor <= 0) continue;
     const quem = c.plant ? `${c.plant.name} (usina)` : (c.consumerUnit?.nome ?? c.consumerUnit?.codigoUc ?? "UC");

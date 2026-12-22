@@ -725,10 +725,44 @@ model ConsumerUnit {
   statusChanges            ConsumerUnitStatusChange[]
   faturasNaoEmitidas       FaturaNaoEmitida[]
   economiaHistoricaLumi    EconomiaHistoricaLumi[]
+  regrasPeriodo            RegraCobrancaPeriodo[]
 
   @@index([consumerId])
   @@index([plantId])
   @@map("consumer_units")
+}
+
+// Regra de cobrança POR PERÍODO (Paulo, 22/12/2026). UC sem linhas aqui usa o
+// cadastro; com linhas, cada competência usa o período que a cobre e o cadastro
+// guarda uma cópia do último. Ler sempre por lib/regra-periodo.ts (termosDoMes).
+model RegraCobrancaPeriodo {
+  id                   String       @id @default(cuid())
+  consumerUnitId       String       @map("consumer_unit_id")
+  consumerUnit         ConsumerUnit @relation(fields: [consumerUnitId], references: [id], onDelete: Cascade)
+  inicioRef            Int          @map("inicio_ref") // AAAAMM, inclusive
+  fimRef               Int?         @map("fim_ref") // AAAAMM, inclusive; null = sem data final
+  regraRemuneracao     String?      @map("regra_remuneracao")
+  percentCompensado    Float?       @map("percent_compensado")
+  percentBandeira      Float?       @map("percent_bandeira")
+  percentInstantaneo   Float?       @map("percent_instantaneo")
+  pagadorFaturaEnergia String       @default("GESTORA") @map("pagador_fatura_energia")
+  createdAt            DateTime     @default(now()) @map("created_at")
+
+  @@unique([consumerUnitId, inicioRef])
+  @@map("regras_cobranca_periodo")
+}
+
+// Histórico de quem mudou os períodos. antes/depois em JSON.
+model RegraCobrancaLog {
+  id             String   @id @default(cuid())
+  consumerUnitId String   @map("consumer_unit_id")
+  antes          String
+  depois         String
+  usuario        String
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([consumerUnitId])
+  @@map("regras_cobranca_log")
 }
 
 // Economia mensal herdada do Lumi (sistema usado ANTES da migração para cá).
